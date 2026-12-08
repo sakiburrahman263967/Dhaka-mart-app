@@ -1,0 +1,12 @@
+{
+  "name": "dhaka-mart-saree-api-dev",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Dev API runner for Dhaka Mart Saree App (Native Android Kotlin/Compose + Rust JNI in app/ and rust-core/)",
+  "scripts": {
+    "dev": "node api/dev-server.mjs",
+    "build": "node --check api/dev-server.mjs",
+    "lint": "node --check api/dev-server.mjs"
+  }
+}

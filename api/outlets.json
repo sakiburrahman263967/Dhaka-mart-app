@@ -1,0 +1,23 @@
+[
+  {
+    "id": "dhanmondi",
+    "name": "Dhanmondi",
+    "address": "Rupayan ZR Plaza, House-46, Satmosjid Road, Dhanmondi",
+    "phone": "01794561702",
+    "hours": "To confirm with shop"
+  },
+  {
+    "id": "mirpur-1",
+    "name": "Mirpur 1",
+    "address": "2/9 Bardhanbari, Dhaka-1216",
+    "phone": "01958344155",
+    "hours": "To confirm with shop"
+  },
+  {
+    "id": "uttara",
+    "name": "Uttara",
+    "address": "16 Garibe Nawaz Avenue, Sector 11, Uttara",
+    "phone": "01980505556",
+    "hours": "To confirm with shop"
+  }
+]

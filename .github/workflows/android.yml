@@ -1,0 +1,88 @@
+name: Build & Release Android APK (arm64-v8a)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK & platform tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> $GITHUB_ENV
+
+      - name: Set up Rust toolchain (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Test & build Rust JNI core (arm64-v8a)
+        working-directory: rust-core
+        run: |
+          cargo test
+          cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload arm64-v8a APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dhaka-mart-saree-app-arm64-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Compute next release tag (v1.0.N)
+        id: tag
+        run: |
+          LATEST=$(git tag -l 'v1.0.*' --sort=-v:refname | head -n1)
+          if [ -z "$LATEST" ]; then
+            NEXT="v1.0.1"
+          else
+            NUM=${LATEST#v1.0.}
+            NEXT="v1.0.$((NUM + 1))"
+          fi
+          echo "next_tag=$NEXT" >> $GITHUB_OUTPUT
+
+      - name: Create GitHub Release with APK attached
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.next_tag }}
+          name: "Dhaka Mart Saree App ${{ steps.tag.outputs.next_tag }}"
+          body: |
+            Automated arm64-v8a debug APK build from `main`.
+
+            **Install note:** Debug-signed APK from CI — **uninstall the old APK first if install fails.**
+          files: app/build/outputs/apk/debug/app-debug.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
