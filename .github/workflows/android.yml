@@ -82,4 +82,4 @@ jobs:
             **Install note:** Debug-signed APK from CI — **uninstall the old APK first if install fails.**
           files: app/build/outputs/apk/debug/app-debug.apk
         env:
-          GITHUB_TOKEN: <redacted>
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
