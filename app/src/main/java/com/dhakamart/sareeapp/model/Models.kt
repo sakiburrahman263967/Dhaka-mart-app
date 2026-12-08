@@ -1,8 +1,10 @@
 package com.dhakamart.sareeapp.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+@Immutable
 @Serializable
 data class Product(
     val name: String,
@@ -12,13 +14,14 @@ data class Product(
     val sku: String = "",
     @SerialName("product_id") val productId: Long? = null,
     val tags: String = "",
-    val barcode: String = "C128",
+    val barcode: String = "",
     val colour: String = "",
     val fabric: String = "",
     val category: String = "",
     @SerialName("category_slug") val categorySlug: String = "",
     val stock: String = "in_stock",
     val image: String = "",
+    val images: List<String> = emptyList(),
     @SerialName("local_image") val localImage: String = "",
     val description: String = "",
     val verified: Boolean = false
@@ -31,8 +34,22 @@ data class Product(
 
     val displayImageModel: Any
         get() = assetImagePath ?: image.ifBlank { "file:///android_asset/brand/logo.png" }
+
+    val galleryModels: List<Any>
+        get() {
+            val list = mutableListOf<Any>()
+            assetImagePath?.let { list.add(it) }
+            images.filter { it.isNotBlank() }.forEach { url ->
+                if (url != image || assetImagePath == null) list.add(url)
+            }
+            if (list.isEmpty()) {
+                list.add(image.ifBlank { "file:///android_asset/brand/logo.png" })
+            }
+            return list.distinct()
+        }
 }
 
+@Immutable
 @Serializable
 data class Category(
     val name: String,
@@ -40,6 +57,42 @@ data class Category(
     @SerialName("product_count") val productCount: Int = 0
 )
 
+@Immutable
+@Serializable
+data class CouponSetting(
+    val code: String = "",
+    val discountTk: Long = 0L,
+    val discountPercent: Int = 0,
+    val minOrderTk: Long = 0L,
+    val label: String = ""
+)
+
+/**
+ * Dynamic shop settings controlled solely from Firestore (`settings/shop`).
+ * All fields default to empty/null; UI renders nothing for empty settings.
+ */
+@Immutable
+@Serializable
+data class ShopSettings(
+    val deliveryChargeInsideDhaka: Long? = null,
+    val deliveryChargeOutsideDhaka: Long? = null,
+    val deliveryChargeInternational: Long? = null,
+    val paymentMethods: List<String> = emptyList(),
+    val returnExchangeWindow: String = "",
+    val coupons: List<CouponSetting> = emptyList(),
+    val outletHours: String = "",
+    val minimumOrderValueTk: Long? = null,
+    val orderTrackingMethod: String = ""
+) {
+    fun deliveryFeeFor(area: String): Long? = when (area) {
+        "inside_dhaka" -> deliveryChargeInsideDhaka
+        "outside_dhaka" -> deliveryChargeOutsideDhaka
+        "international" -> deliveryChargeInternational
+        else -> null
+    }
+}
+
+@Immutable
 @Serializable
 data class SearchResult(
     val data: List<Product> = emptyList(),
@@ -51,6 +104,7 @@ data class SearchResult(
     @SerialName("available_fabrics") val availableFabrics: List<String> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class CartItem(
     val product: Product,
@@ -58,6 +112,7 @@ data class CartItem(
     val quantity: Int
 )
 
+@Immutable
 @Serializable
 data class Address(
     val id: String,
@@ -69,6 +124,7 @@ data class Address(
     val isDefault: Boolean = false
 )
 
+@Immutable
 @Serializable
 data class OrderItem(
     val product: Product,
@@ -77,25 +133,30 @@ data class OrderItem(
     val unitPriceTk: Long
 )
 
+@Immutable
 @Serializable
 data class Order(
     val id: String,
+    val userId: String = "",
     val createdAt: String,
-    val expectedDelivery: String,
-    val status: String, // Processing, Shipped, Delivered, Returned
+    val expectedDelivery: String = "",
+    val status: String = "placed", // placed, confirmed, shipped, delivered, returned
     val customerName: String,
     val phone: String,
     val address: String,
     val city: String,
     val deliveryArea: String, // inside_dhaka, outside_dhaka, international
-    val paymentMethod: String, // bkash, nagad, cod
+    val paymentMethod: String = "",
+    val couponCode: String = "",
     val subtotalTk: Long,
-    val deliveryTk: Long,
+    val deliveryTk: Long = 0L,
+    val discountTk: Long = 0L,
     val totalTk: Long,
     val items: List<OrderItem>,
     val isGuest: Boolean = true
 )
 
+@Immutable
 @Serializable
 data class ReturnRequest(
     val requestNumber: String,
@@ -103,26 +164,38 @@ data class ReturnRequest(
     val productName: String,
     val reason: String,
     val createdAt: String,
-    val status: String = "Submitted (To confirm return window with shop)"
+    val status: String = "submitted"
 )
 
+@Immutable
 @Serializable
 data class Outlet(
     val id: String,
     val name: String,
     val address: String,
     val phone: String,
-    val hours: String = "To confirm with shop",
+    val hours: String = "",
+    val image: String = "",
     val lat: Double = 23.78,
     val lng: Double = 90.38,
     val collections: List<String> = emptyList()
-)
+) {
+    val assetImageModel: Any
+        get() = when {
+            image.startsWith("http://") || image.startsWith("https://") -> image
+            image.isNotBlank() -> "file:///android_asset/$image"
+            else -> "file:///android_asset/brand/section-kanchipuram-1.jpg"
+        }
+}
 
 @Serializable
 data class UserProfile(
+    val uid: String = "",
     val name: String = "",
     val phone: String = "",
-    val isLoggedIn: Boolean = false
+    val email: String = "",
+    val isLoggedIn: Boolean = false,
+    val isGoogleSignedIn: Boolean = false
 )
 
 @Serializable

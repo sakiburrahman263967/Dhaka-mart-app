@@ -33,6 +33,8 @@ pub struct Product {
     #[serde(default)]
     pub image: String,
     #[serde(default)]
+    pub images: Vec<String>,
+    #[serde(default)]
     pub local_image: String,
     #[serde(default)]
     pub description: String,
@@ -120,29 +122,22 @@ pub fn init_catalogue_from_json(json: &str) -> usize {
 }
 
 fn matches_category(p: &Product, cat_slug: &str) -> bool {
-    if cat_slug.is_empty() || cat_slug == "all" {
-        return true;
-    }
-    if cat_slug == "saree" {
-        return p.category_slug != "dress";
-    }
-    if cat_slug == "new-in" {
-        return p.verified;
-    }
-    if cat_slug == "sale" {
-        return false; // No verified sale prices in scraped/Excel dataset yet
-    }
-    if cat_slug == "best-sellers" {
+    if cat_slug.is_empty() || cat_slug == "all" || cat_slug == "best-sellers" {
         return true;
     }
     let target = cat_slug.to_lowercase();
     let p_slug = p.category_slug.to_lowercase();
     let p_cat = p.category.to_lowercase();
     let p_name = p.name.to_lowercase();
-    if p_slug == target || p_cat == target.replace('-', " ") {
-        return true;
-    }
+
     match target.as_str() {
+        "saree" => p_slug != "dress",
+        "new-in" => p.verified,
+        "sale" => p_name.contains("sale") || p_name.contains("discount"),
+        "traditional-saree" => ["kanchipuram", "katan", "jamdani", "gadwal", "muslin", "tussar"]
+            .iter()
+            .any(|k| p_name.contains(k)),
+        "exclusive-saree-1" => p.price_tk.unwrap_or(0) >= 6000,
         "kanchipuram-saree" => p_name.contains("kanchipuram") || p_cat.contains("kanchipuram"),
         "katan-saree" => p_name.contains("katan") || p_cat.contains("katan"),
         "jamdani-saree" => p_name.contains("jamdani") || p_cat.contains("jamdani"),
@@ -156,11 +151,10 @@ fn matches_category(p: &Product, cat_slug: &str) -> bool {
         "bridal-dupatta" => p_name.contains("bridal dupatta") || p_cat.contains("dupatta"),
         "party-saree" => p_name.contains("party") || p_cat.contains("party"),
         "dress" => p_name.contains("dress") || p_cat == "dress",
-        "patola-saree" => p_name.contains("patola") || p_cat.contains("patola"),
-        "muslin-saree" => p_name.contains("muslin") || p_cat.contains("muslin"),
-        "tissue-saree" => p_name.contains("tissue") || p_cat.contains("tissue"),
-        "boutique" => p_name.contains("boutique") || p_cat.contains("boutique"),
-        _ => p_slug.contains(&target) || p_name.contains(&target.replace('-', " ")),
+        _ => {
+            let kw = target.replace("-saree", "").replace('-', " ");
+            p_slug == target || p_name.contains(&kw) || p_cat.contains(&kw)
+        }
     }
 }
 
@@ -170,15 +164,31 @@ pub fn compute_categories() -> Vec<CategoryInfo> {
 
     let defs = [
         ("Saree", "saree"),
-        ("Bridal", "bridal"),
-        ("Party Saree", "party-saree"),
         ("Kanchipuram", "kanchipuram-saree"),
-        ("Katan", "katan-saree"),
-        ("Jamdani", "jamdani-saree"),
+        ("Soft Silk", "soft-silk"),
+        ("Boutique", "boutique-saree"),
+        ("Khaddi", "khaddi-saree"),
+        ("Half Silk", "half-silk"),
+        ("Party Saree", "party-saree"),
+        ("Patola", "patola-saree"),
+        ("Inspired Gadwal", "inspired-gadwal-saree"),
         ("Georgette", "georgette-saree"),
+        ("Velvet", "velvet-saree"),
+        ("Net", "net-saree"),
         ("Kashmiri Kani", "kashmiri-kani-saree"),
+        ("Bridal", "bridal"),
+        ("Katan", "katan-saree"),
+        ("Linen", "linen-saree"),
         ("Bridal Dupatta", "bridal-dupatta"),
+        ("Tussar", "tussar-saree"),
+        ("Cotton", "cotton-saree"),
+        ("Muslin", "muslin-saree"),
+        ("Jamdani", "jamdani-saree"),
+        ("Tissue", "tissue-saree"),
         ("Dress", "dress"),
+        ("Organza", "organza-saree"),
+        ("Traditional Saree", "traditional-saree"),
+        ("Exclusive Saree", "exclusive-saree-1"),
         ("New In", "new-in"),
         ("Sale", "sale"),
     ];
@@ -363,9 +373,7 @@ pub fn validate_order(input: &OrderInput) -> OrderValidationResult {
     ) {
         errors.push("Please choose a delivery option.".to_string());
     }
-    if !matches!(input.payment_method.as_str(), "bkash" | "nagad" | "cod") {
-        errors.push("Please choose a payment method (bKash, Nagad, or COD).".to_string());
-    }
+    // payment_method may come dynamically from Firestore settings/shop (or be empty if not configured)
     if input.items.is_empty() {
         errors.push("Your cart is empty.".to_string());
     }

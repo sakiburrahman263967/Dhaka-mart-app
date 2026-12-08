@@ -44,16 +44,22 @@ import androidx.compose.ui.unit.sp
 import com.dhakamart.sareeapp.core.RustCore
 import com.dhakamart.sareeapp.model.Product
 import com.dhakamart.sareeapp.model.ReviewItem
+import com.dhakamart.sareeapp.model.SearchResult
 import com.dhakamart.sareeapp.ui.components.*
 import com.dhakamart.sareeapp.ui.state.AppUiState
 import com.dhakamart.sareeapp.ui.theme.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Screen 14: Product Detail */
 @Composable
 fun ProductDetailScreen(
     slug: String,
     state: AppUiState,
+    onViewItem: (Product) -> Unit,
+    onLoadGallery: suspend (Product) -> List<Any>,
     onBack: () -> Unit,
+    onOpenCart: () -> Unit,
     onOpenGallery: (Product) -> Unit,
     onOpenReviews: (Product) -> Unit,
     onToggleWishlist: (Product) -> Unit,
@@ -62,11 +68,11 @@ fun ProductDetailScreen(
     onOpenProduct: (Product) -> Unit
 ) {
     val context = LocalContext.current
-    val product = remember(slug) { RustCore.getProductBySlug(slug) }
+    val product = remember(slug, state.catalogueVersion) { RustCore.getProductBySlug(slug) }
 
     if (product == null) {
         Column(modifier = Modifier.fillMaxSize().background(DhakaTokens.BgSurface)) {
-            NeuTopBar(title = "Product", showBack = true, onBack = onBack)
+            NeuTopBar(title = "Product", showBack = true, onBack = onBack, onCartClick = onOpenCart, cartCount = state.cartCount)
             NeuEmptyState(
                 icon = Icons.Outlined.ErrorOutline,
                 title = "Product not found",
@@ -79,7 +85,7 @@ fun ProductDetailScreen(
         return
     }
 
-    val related = remember(slug) { RustCore.getRelatedProducts(slug, 4) }
+    val related = remember(slug, state.catalogueVersion) { RustCore.getRelatedProducts(slug, 4) }
     val colourOptions = remember(product) {
         product.colour.split(",", "/").map { it.trim() }.filter { it.isNotBlank() }
             .ifEmpty { listOf("Standard") }
@@ -88,8 +94,15 @@ fun ProductDetailScreen(
     var quantity by remember { mutableIntStateOf(1) }
     var addedFeedback by remember { mutableStateOf(false) }
 
-    val photos = remember(product) { listOf(product.displayImageModel) }
-    val pagerState = rememberPagerState(pageCount = { photos.size })
+    var photos by remember(slug, product.images) { mutableStateOf(product.galleryModels) }
+    LaunchedEffect(slug) {
+        onViewItem(product)
+        val loaded = onLoadGallery(product)
+        if (loaded.isNotEmpty()) photos = loaded
+    }
+
+    val pagerState = rememberPagerState(pageCount = { photos.size.coerceAtLeast(1) })
+    val coroutineScope = rememberCoroutineScope()
     val isWishlisted = state.wishlist.any { it.slug == product.slug }
 
     Box(modifier = Modifier.fillMaxSize().background(DhakaTokens.BgSurface)) {
@@ -97,88 +110,128 @@ fun ProductDetailScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 96.dp)
         ) {
-            // Photo Carousel + Back / Share / Heart overlay
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                        .neuLarge(24.dp)
-                        .padding(8.dp)
-                ) {
+            // Photo Carousel + Back / Share / Heart / Cart badge overlay
+            item(key = "gallery") {
+                Column(modifier = Modifier.padding(16.dp)) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(3f / 4f)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(DhakaTokens.ShadowLight)
-                            .clickable { onOpenGallery(product) }
+                            .neuLarge(24.dp)
+                            .padding(8.dp)
                     ) {
-                        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { idx ->
-                            AssetOrUrlImage(
-                                model = photos[idx],
-                                contentDescription = product.name,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-
-                        Row(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .aspectRatio(3f / 4f)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(DhakaTokens.ShadowLight)
+                                .clickable { onOpenGallery(product) }
                         ) {
-                            NeuIconButton(
-                                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                onClick = onBack
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                NeuIconButton(
-                                    icon = Icons.Outlined.Share,
-                                    contentDescription = "Share",
-                                    onClick = {
-                                        val shareText = "${product.name} — ${RustCore.formatPriceTk(product.priceTk)}\n${product.url}"
-                                        val send = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, shareText)
-                                        }
-                                        runCatching {
-                                            context.startActivity(Intent.createChooser(send, "Share Saree"))
-                                        }
-                                    }
-                                )
-                                NeuIconButton(
-                                    icon = if (isWishlisted) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                    contentDescription = "Wishlist",
-                                    tint = if (isWishlisted) DhakaTokens.AccentRed else DhakaTokens.TextCharcoal,
-                                    onClick = { onToggleWishlist(product) }
+                            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { idx ->
+                                AssetOrUrlImage(
+                                    model = photos[idx],
+                                    contentDescription = "${product.name} photo ${idx + 1}",
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
-                        }
 
-                        if (product.verified) {
-                            NeuBadge(
-                                text = "NEW",
-                                goldDot = true,
+                            Row(
                                 modifier = Modifier
-                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                NeuIconButton(
+                                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    onClick = onBack
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    NeuIconButton(
+                                        icon = Icons.Outlined.Share,
+                                        contentDescription = "Share",
+                                        onClick = {
+                                            val shareText = "${product.name} — ${RustCore.formatPriceTk(product.priceTk)}\n${product.url}"
+                                            val send = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, shareText)
+                                            }
+                                            runCatching {
+                                                context.startActivity(Intent.createChooser(send, "Share Saree"))
+                                            }
+                                        }
+                                    )
+                                    NeuIconButton(
+                                        icon = if (isWishlisted) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                        contentDescription = "Wishlist",
+                                        tint = if (isWishlisted) DhakaTokens.AccentRed else DhakaTokens.TextCharcoal,
+                                        onClick = { onToggleWishlist(product) }
+                                    )
+                                    NeuIconButton(
+                                        icon = Icons.Outlined.ShoppingBag,
+                                        contentDescription = "Cart",
+                                        onClick = onOpenCart,
+                                        badgeCount = state.cartCount
+                                    )
+                                }
+                            }
+
+                            if (product.verified) {
+                                NeuBadge(
+                                    text = "NEW",
+                                    goldDot = true,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(12.dp)
+                                )
+                            }
+
+                            NeuBadge(
+                                text = "${pagerState.currentPage + 1}/${photos.size} • Zoom",
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
                                     .padding(12.dp)
                             )
                         }
+                    }
 
-                        NeuBadge(
-                            text = "Tap to zoom",
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(12.dp)
-                        )
+                    if (photos.size > 1) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp)
+                        ) {
+                            items(photos.size) { idx ->
+                                val selectedThumb = pagerState.currentPage == idx
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 60.dp, height = 78.dp)
+                                        .then(
+                                            if (selectedThumb) Modifier.neuPressed(12.dp)
+                                            else Modifier.neuSmall(12.dp)
+                                        )
+                                        .padding(4.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            coroutineScope.launch {
+                                                pagerState.animateScrollToPage(idx)
+                                            }
+                                        }
+                                ) {
+                                    AssetOrUrlImage(
+                                        model = photos[idx],
+                                        contentDescription = "Thumbnail ${idx + 1}",
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
 
             // Product Title, Rating, Price, Stock
-            item {
+            item(key = "info") {
                 Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                     Text(product.name, style = DhakaTokens.DisplayHero.copy(fontSize = 24.sp))
                     Spacer(modifier = Modifier.height(8.dp))
@@ -228,7 +281,6 @@ fun ProductDetailScreen(
                     GoldAccentRule()
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // Colour selector
                     if (product.colour.isNotBlank()) {
                         Text("Colour", style = DhakaTokens.Heading2)
                         Spacer(modifier = Modifier.height(8.dp))
@@ -244,7 +296,6 @@ fun ProductDetailScreen(
                         Spacer(modifier = Modifier.height(16.dp))
                     }
 
-                    // Quantity Stepper
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -276,7 +327,6 @@ fun ProductDetailScreen(
 
                     Spacer(modifier = Modifier.height(18.dp))
 
-                    // Real Product Details Card (never invent blank fields like Fabric!)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -306,7 +356,7 @@ fun ProductDetailScreen(
                     if (addedFeedback) {
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            "Added to your cart!",
+                            "Added to your cart! (${state.cartCount} in cart)",
                             color = DhakaTokens.SuccessGreen,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp
@@ -315,9 +365,8 @@ fun ProductDetailScreen(
                 }
             }
 
-            // You may also like
             if (related.isNotEmpty()) {
-                item {
+                item(key = "related") {
                     Spacer(modifier = Modifier.height(22.dp))
                     Text(
                         "You may also like",
@@ -347,7 +396,6 @@ fun ProductDetailScreen(
             }
         }
 
-        // Sticky Bottom CTA Bar
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -383,13 +431,22 @@ private fun DetailRow(label: String, value: String) {
     }
 }
 
-/** Screen 15: Image Gallery / Pinch-to-Zoom */
+/** Screen 15: Image Gallery / Swipe + Pinch-to-Zoom */
 @Composable
 fun ImageGalleryZoomScreen(
     slug: String,
+    onLoadGallery: suspend (Product) -> List<Any>,
     onBack: () -> Unit
 ) {
     val product = remember(slug) { RustCore.getProductBySlug(slug) }
+    var photos by remember(slug) { mutableStateOf(product?.galleryModels ?: emptyList()) }
+    LaunchedEffect(slug) {
+        if (product != null) {
+            val loaded = onLoadGallery(product)
+            if (loaded.isNotEmpty()) photos = loaded
+        }
+    }
+    val pagerState = rememberPagerState(pageCount = { photos.size.coerceAtLeast(1) })
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
@@ -399,31 +456,37 @@ fun ImageGalleryZoomScreen(
             .fillMaxSize()
             .background(DhakaTokens.BgSurface)
     ) {
-        if (product != null) {
-            AssetOrUrlImage(
-                model = product.displayImageModel,
-                contentDescription = product.name,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(1f, 4f)
-                            if (scale > 1f) {
-                                offsetX += pan.x
-                                offsetY += pan.y
-                            } else {
-                                offsetX = 0f
-                                offsetY = 0f
+        if (photos.isNotEmpty()) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = scale <= 1.05f,
+                modifier = Modifier.fillMaxSize()
+            ) { idx ->
+                AssetOrUrlImage(
+                    model = photos[idx],
+                    contentDescription = "${product?.name ?: "Saree"} ${idx + 1}",
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(idx) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                scale = (scale * zoom).coerceIn(1f, 4f)
+                                if (scale > 1f) {
+                                    offsetX += pan.x
+                                    offsetY += pan.y
+                                } else {
+                                    offsetX = 0f
+                                    offsetY = 0f
+                                }
                             }
                         }
-                    }
-                    .graphicsLayer(
-                        scaleX = scale,
-                        scaleY = scale,
-                        translationX = offsetX,
-                        translationY = offsetY
-                    )
-            )
+                        .graphicsLayer(
+                            scaleX = scale,
+                            scaleY = scale,
+                            translationX = offsetX,
+                            translationY = offsetY
+                        )
+                )
+            }
         }
 
         Row(
@@ -434,7 +497,7 @@ fun ImageGalleryZoomScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             NeuIconButton(icon = Icons.Filled.Close, contentDescription = "Close", onClick = onBack)
-            NeuBadge(text = "Pinch to zoom (${String.format("%.1fx", scale)})")
+            NeuBadge(text = "${pagerState.currentPage + 1}/${photos.size.coerceAtLeast(1)} • ${String.format("%.1fx", scale)}")
         }
     }
 }
@@ -475,7 +538,7 @@ fun ReviewsScreen(
                     }
                 }
             }
-            items(sampleReviews) { rev ->
+            items(sampleReviews, key = { it.id }) { rev ->
                 Column(modifier = Modifier.fillMaxWidth().neuRaised(18.dp).padding(14.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(rev.reviewerName, style = DhakaTokens.Heading2)
@@ -499,6 +562,7 @@ fun ReviewsScreen(
 @Composable
 fun SearchScreen(
     state: AppUiState,
+    onSearchAsync: suspend (String, String, Long, Long, String, String, String, Int, Int) -> SearchResult,
     onSubmitSearch: (String) -> Unit,
     onSelectProduct: (Product) -> Unit,
     onRemoveRecent: (String) -> Unit,
@@ -506,11 +570,15 @@ fun SearchScreen(
 ) {
     var query by remember { mutableStateOf("") }
     val popular = remember { listOf("Kanchipuram", "Bridal", "Jamdani", "Party Saree", "Katan", "Georgette") }
+    var liveSuggestions by remember { mutableStateOf<List<Product>>(emptyList()) }
 
-    val liveSuggestions by remember(query) {
-        derivedStateOf {
-            if (query.trim().length < 2) emptyList()
-            else RustCore.searchProducts(query = query.trim(), page = 1, limit = 8).data
+    LaunchedEffect(query) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            liveSuggestions = emptyList()
+        } else {
+            delay(180)
+            liveSuggestions = onSearchAsync(trimmed, "", 0L, 0L, "", "", "popular", 1, 8).data
         }
     }
 
@@ -642,6 +710,7 @@ fun SearchScreen(
 fun SearchResultsScreen(
     initialQuery: String,
     state: AppUiState,
+    onSearchAsync: suspend (String, String, Long, Long, String, String, String, Int, Int) -> SearchResult,
     onBack: () -> Unit,
     onOpenCart: () -> Unit,
     onOpenProduct: (Product) -> Unit,
@@ -649,11 +718,19 @@ fun SearchResultsScreen(
 ) {
     var query by remember { mutableStateOf(initialQuery) }
     var page by remember { mutableIntStateOf(1) }
+    var results by remember { mutableStateOf<List<Product>>(emptyList()) }
+    var totalCount by remember { mutableIntStateOf(0) }
+    var isLoading by remember { mutableStateOf(true) }
 
-    val results by remember(query, page) {
-        derivedStateOf {
-            RustCore.searchProducts(query = query, page = 1, limit = page * 20)
-        }
+    val wishlistSlugs = remember(state.wishlist) { state.wishlist.map { it.slug }.toSet() }
+
+    LaunchedEffect(query, page, state.catalogueVersion) {
+        if (page == 1 && results.isEmpty()) isLoading = true
+        delay(120)
+        val res = onSearchAsync(query, "", 0L, 0L, "", "", "popular", page, 20)
+        results = if (page == 1) res.data else (results + res.data).distinctBy { it.slug }
+        totalCount = res.total
+        isLoading = false
     }
 
     Column(modifier = Modifier.fillMaxSize().background(DhakaTokens.BgSurface)) {
@@ -675,18 +752,20 @@ fun SearchResultsScreen(
         }
 
         Text(
-            text = "${results.total} results for \"$query\"",
+            text = "$totalCount results for \"$query\"",
             style = DhakaTokens.Caption,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
         )
 
-        if (results.data.isEmpty()) {
+        if (isLoading) {
+            NeuSkeletonGrid(modifier = Modifier.weight(1f))
+        } else if (results.isEmpty()) {
             NeuEmptyState(
                 icon = Icons.Outlined.SearchOff,
                 title = "No matching sarees found",
                 subtitle = "Try searching for Kanchipuram, Jamdani, Bridal, or a colour like Magenta.",
                 ctaText = "Clear Search",
-                onCtaClick = { query = "" },
+                onCtaClick = { query = ""; page = 1 },
                 modifier = Modifier.weight(1f)
             )
         } else {
@@ -697,13 +776,22 @@ fun SearchResultsScreen(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(results.data, key = { it.slug }) { prod ->
+                items(results, key = { it.slug }) { prod ->
                     NeuProductCard(
                         product = prod,
-                        isWishlisted = state.wishlist.any { it.slug == prod.slug },
+                        isWishlisted = prod.slug in wishlistSlugs,
                         onClick = { onOpenProduct(prod) },
                         onWishlistToggle = { onToggleWishlist(prod) }
                     )
+                }
+                if (results.size < totalCount) {
+                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) {
+                        NeuSecondaryButton(
+                            text = "Load more (${totalCount - results.size} remaining)",
+                            onClick = { page += 1 },
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                        )
+                    }
                 }
             }
         }

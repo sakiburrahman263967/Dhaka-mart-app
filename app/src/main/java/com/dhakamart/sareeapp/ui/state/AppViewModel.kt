@@ -5,12 +5,16 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.dhakamart.sareeapp.core.RustCore
 import com.dhakamart.sareeapp.data.DhakaMartRepository
+import com.dhakamart.sareeapp.firebase.FirebaseManager
 import com.dhakamart.sareeapp.model.*
+import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -42,20 +46,23 @@ data class CheckoutDraft(
     val cityDistrict: String = "Dhaka",
     val saveAddress: Boolean = true,
     val deliveryArea: String = "inside_dhaka",
-    val paymentMethod: String = "cod",
+    val paymentMethod: String = "",
     val promoCode: String = "",
+    val discountTk: Long = 0L,
     val deliveryNote: String = ""
 )
 
 data class AppUiState(
     val isLoadingCatalogue: Boolean = true,
-    val isApiOnline: Boolean = false,
+    val isFirebaseReady: Boolean = false,
+    val catalogueVersion: Int = 0,
     val totalCatalogueCount: Int = 0,
     val onboarded: Boolean = false,
     val categories: List<Category> = emptyList(),
     val homeNewIn: List<Product> = emptyList(),
     val homeBestSellers: List<Product> = emptyList(),
     val outlets: List<Outlet> = emptyList(),
+    val shopSettings: ShopSettings = ShopSettings(),
     val cart: List<CartItem> = emptyList(),
     val wishlist: List<Product> = emptyList(),
     val orders: List<Order> = emptyList(),
@@ -71,14 +78,21 @@ data class AppUiState(
 ) {
     val cartCount: Int get() = cart.sumOf { it.quantity }
     val cartSubtotalTk: Long get() = cart.sumOf { (it.product.priceTk ?: 0L) * it.quantity }
+    val selectedDeliveryFeeTk: Long? get() = shopSettings.deliveryFeeFor(checkoutDraft.deliveryArea)
+    val payableTotalTk: Long
+        get() = (cartSubtotalTk - checkoutDraft.discountTk + (selectedDeliveryFeeTk ?: 0L)).coerceAtLeast(0L)
 }
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = DhakaMartRepository(application)
+    val firebase = FirebaseManager(application)
     private val json = Json { encodeDefaults = true }
 
     private val _uiState = MutableStateFlow(AppUiState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
+
+    private val publicListeners = mutableListOf<ListenerRegistration>()
+    private val userListeners = mutableListOf<ListenerRegistration>()
 
     init {
         bootstrap()
@@ -87,10 +101,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun bootstrap() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingCatalogue = true) }
-            val (count, online) = repo.loadCatalogueAndSync()
-            val cats = RustCore.getCategories()
-            val newIn = RustCore.searchProducts(category = "new-in", sortMode = "newest", page = 1, limit = 10).data
-            val best = RustCore.searchProducts(category = "best-sellers", page = 1, limit = 10).data
+
+            // 1. Load bundled assets & local DataStore immediately for zero-lag first paint & offline support
+            val count = repo.loadBundledCatalogue()
+            val cats = withContext(Dispatchers.Default) { RustCore.getCategories() }
+            val newIn = withContext(Dispatchers.Default) {
+                RustCore.searchProducts(category = "new-in", sortMode = "newest", page = 1, limit = 10).data
+            }
+            val best = withContext(Dispatchers.Default) {
+                RustCore.searchProducts(category = "best-sellers", page = 1, limit = 10).data
+            }
             val outlets = repo.loadOutlets()
 
             val cart = repo.loadCart()
@@ -118,7 +138,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     isLoadingCatalogue = false,
-                    isApiOnline = online,
+                    isFirebaseReady = firebase.isReady,
+                    catalogueVersion = it.catalogueVersion + 1,
                     totalCatalogueCount = count,
                     onboarded = onboarded,
                     categories = cats,
@@ -136,7 +157,161 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     checkoutDraft = draft
                 )
             }
+
+            // 2. Connect Firebase Auth + Firestore Real-Time Listeners
+            if (firebase.isReady) {
+                val fbUser = firebase.ensureSignedIn()
+                if (fbUser != null) {
+                    val mergedProfile = _uiState.value.user.copy(
+                        uid = fbUser.uid,
+                        name = _uiState.value.user.name.ifBlank { fbUser.displayName.orEmpty() },
+                        email = fbUser.email.orEmpty(),
+                        isLoggedIn = !fbUser.isAnonymous || _uiState.value.user.isLoggedIn,
+                        isGoogleSignedIn = fbUser.providerData.any { it.providerId == "google.com" }
+                    )
+                    _uiState.update { it.copy(user = mergedProfile) }
+                    attachUserListeners(fbUser.uid)
+                }
+                attachPublicListeners()
+                launch(Dispatchers.IO) { firebase.testConnection() }
+            }
         }
+    }
+
+    private fun attachPublicListeners() {
+        publicListeners.forEach { it.remove() }
+        publicListeners.clear()
+
+        firebase.listenProducts { liveProducts ->
+            viewModelScope.launch(Dispatchers.Default) {
+                val count = RustCore.initCatalogue(liveProducts)
+                val cats = if (_uiState.value.categories.isEmpty()) RustCore.getCategories() else _uiState.value.categories
+                val newIn = RustCore.searchProducts(category = "new-in", sortMode = "newest", page = 1, limit = 10).data
+                val best = RustCore.searchProducts(category = "best-sellers", page = 1, limit = 10).data
+                _uiState.update {
+                    it.copy(
+                        catalogueVersion = it.catalogueVersion + 1,
+                        totalCatalogueCount = count,
+                        categories = cats,
+                        homeNewIn = newIn,
+                        homeBestSellers = best
+                    )
+                }
+            }
+        }?.let { publicListeners.add(it) }
+
+        firebase.listenCategories { liveCats ->
+            _uiState.update { it.copy(categories = liveCats) }
+        }?.let { publicListeners.add(it) }
+
+        firebase.listenOutlets { liveOutlets ->
+            _uiState.update { it.copy(outlets = liveOutlets) }
+        }?.let { publicListeners.add(it) }
+
+        firebase.listenShopSettings { settings ->
+            _uiState.update { cur ->
+                val currentPm = cur.checkoutDraft.paymentMethod
+                val nextPm = when {
+                    settings.paymentMethods.isEmpty() -> ""
+                    currentPm in settings.paymentMethods -> currentPm
+                    else -> settings.paymentMethods.first()
+                }
+                cur.copy(
+                    shopSettings = settings,
+                    checkoutDraft = cur.checkoutDraft.copy(paymentMethod = nextPm)
+                )
+            }
+        }?.let { publicListeners.add(it) }
+    }
+
+    private fun attachUserListeners(uid: String) {
+        userListeners.forEach { it.remove() }
+        userListeners.clear()
+
+        firebase.listenCart(uid) { remoteCart ->
+            viewModelScope.launch {
+                repo.saveCart(remoteCart)
+                _uiState.update { it.copy(cart = remoteCart) }
+            }
+        }?.let { userListeners.add(it) }
+
+        firebase.listenWishlist(uid) { remoteWishlist ->
+            viewModelScope.launch {
+                repo.saveWishlist(remoteWishlist)
+                _uiState.update { it.copy(wishlist = remoteWishlist) }
+            }
+        }?.let { userListeners.add(it) }
+
+        firebase.listenOrders(uid) { remoteOrders ->
+            viewModelScope.launch {
+                repo.saveOrders(remoteOrders)
+                _uiState.update { it.copy(orders = remoteOrders) }
+            }
+        }?.let { userListeners.add(it) }
+
+        firebase.listenUserDoc(uid) { name, phone, email, addrs ->
+            viewModelScope.launch {
+                if (addrs.isNotEmpty()) {
+                    repo.saveAddresses(addrs)
+                }
+                val updatedUser = _uiState.value.user.copy(
+                    uid = uid,
+                    name = name.ifBlank { _uiState.value.user.name },
+                    phone = phone.ifBlank { _uiState.value.user.phone },
+                    email = email.ifBlank { _uiState.value.user.email }
+                )
+                repo.saveUser(updatedUser)
+                _uiState.update {
+                    it.copy(
+                        user = updatedUser,
+                        addresses = if (addrs.isNotEmpty()) addrs else it.addresses
+                    )
+                }
+            }
+        }?.let { userListeners.add(it) }
+    }
+
+    override fun onCleared() {
+        publicListeners.forEach { it.remove() }
+        userListeners.forEach { it.remove() }
+        super.onCleared()
+    }
+
+    // -------------------------------------------------------------------------
+    // Analytics Helpers
+    // -------------------------------------------------------------------------
+
+    fun trackScreenView(route: String) {
+        firebase.logScreenView(route)
+    }
+
+    fun trackViewItem(product: Product) {
+        firebase.logViewItem(product)
+    }
+
+    fun trackBeginCheckout() {
+        val s = _uiState.value
+        firebase.logBeginCheckout(s.cart, s.cartSubtotalTk, s.checkoutDraft.promoCode)
+    }
+
+    // -------------------------------------------------------------------------
+    // Catalogue Queries & Gallery
+    // -------------------------------------------------------------------------
+
+    suspend fun loadProductGallery(product: Product): List<Any> = repo.fetchProductGallery(product)
+
+    suspend fun searchProductsAsync(
+        query: String = "",
+        category: String = "",
+        minPrice: Long = 0,
+        maxPrice: Long = 0,
+        colour: String = "",
+        fabric: String = "",
+        sortMode: String = "popular",
+        page: Int = 1,
+        limit: Int = 20
+    ): SearchResult = withContext(Dispatchers.Default) {
+        RustCore.searchProducts(query, category, minPrice, maxPrice, colour, fabric, sortMode, page, limit)
     }
 
     fun completeOnboarding() {
@@ -146,15 +321,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun isWishlisted(slug: String): Boolean = _uiState.value.wishlist.any { it.slug == slug }
+    // -------------------------------------------------------------------------
+    // Wishlist & Cart (Real-time synced to Firestore + local cache)
+    // -------------------------------------------------------------------------
 
     fun toggleWishlist(product: Product) {
         viewModelScope.launch {
             val current = _uiState.value.wishlist.toMutableList()
             val idx = current.indexOfFirst { it.slug == product.slug }
+            val added = idx < 0
             if (idx >= 0) current.removeAt(idx) else current.add(0, product)
             repo.saveWishlist(current)
             _uiState.update { it.copy(wishlist = current) }
+            if (added) firebase.logAddToWishlist(product)
+
+            val uid = firebase.currentUid()
+            if (uid != null) {
+                firebase.writeWishlist(uid, current)
+            }
         }
     }
 
@@ -172,6 +356,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             repo.saveCart(current)
             _uiState.update { it.copy(cart = current) }
+            firebase.logAddToCart(product, quantity)
+
+            val uid = firebase.currentUid()
+            if (uid != null) {
+                firebase.writeCart(uid, current)
+            }
         }
     }
 
@@ -185,6 +375,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 else current[idx] = current[idx].copy(quantity = nextQty)
                 repo.saveCart(current)
                 _uiState.update { it.copy(cart = current) }
+                firebase.currentUid()?.let { uid -> firebase.writeCart(uid, current) }
             }
         }
     }
@@ -194,11 +385,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val current = _uiState.value.cart.filterNot { it.product.slug == slug && it.selectedColour == colour }
             repo.saveCart(current)
             _uiState.update { it.copy(cart = current) }
+            firebase.currentUid()?.let { uid -> firebase.writeCart(uid, current) }
         }
     }
 
     fun moveWishlistToCart(product: Product) {
         addToCart(product, product.colour, 1)
+    }
+
+    fun applyCoupon(code: String): String? {
+        val trimmed = code.trim()
+        val coupons = _uiState.value.shopSettings.coupons
+        if (coupons.isEmpty()) return null
+        val match = coupons.firstOrNull { it.code.equals(trimmed, ignoreCase = true) }
+            ?: return "Invalid coupon code."
+        val subtotal = _uiState.value.cartSubtotalTk
+        if (match.minOrderTk > 0 && subtotal < match.minOrderTk) {
+            return "Minimum order ${RustCore.formatPriceTk(match.minOrderTk)} required for ${match.code}."
+        }
+        val discount = when {
+            match.discountTk > 0L -> match.discountTk
+            match.discountPercent > 0 -> (subtotal * match.discountPercent) / 100L
+            else -> 0L
+        }.coerceAtMost(subtotal)
+        _uiState.update {
+            it.copy(
+                checkoutDraft = it.checkoutDraft.copy(
+                    promoCode = match.code,
+                    discountTk = discount
+                )
+            )
+        }
+        return if (discount > 0L) "Applied ${match.code}: -${RustCore.formatPriceTk(discount)}" else "Coupon ${match.code} applied."
     }
 
     fun addRecentSearch(query: String) {
@@ -226,13 +444,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun prefillCheckoutForUser() {
         val state = _uiState.value
         val addr = state.addresses.firstOrNull { it.isDefault } ?: state.addresses.firstOrNull()
+        val defaultPm = when {
+            state.shopSettings.paymentMethods.isEmpty() -> ""
+            state.checkoutDraft.paymentMethod in state.shopSettings.paymentMethods -> state.checkoutDraft.paymentMethod
+            else -> state.shopSettings.paymentMethods.first()
+        }
         _uiState.update {
             it.copy(
                 checkoutDraft = it.checkoutDraft.copy(
                     fullName = if (it.checkoutDraft.fullName.isBlank()) (addr?.fullName ?: state.user.name) else it.checkoutDraft.fullName,
                     phone = if (it.checkoutDraft.phone.isBlank()) (addr?.phone ?: state.user.phone) else it.checkoutDraft.phone,
                     streetAddress = if (it.checkoutDraft.streetAddress.isBlank()) (addr?.streetAddress ?: "") else it.checkoutDraft.streetAddress,
-                    cityDistrict = addr?.cityDistrict ?: it.checkoutDraft.cityDistrict
+                    cityDistrict = addr?.cityDistrict ?: it.checkoutDraft.cityDistrict,
+                    paymentMethod = defaultPm
                 )
             )
         }
@@ -241,6 +465,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun placeOrder(onSuccess: (Order) -> Unit, onFailure: (String) -> Unit) {
         val state = _uiState.value
         val draft = state.checkoutDraft
+        val minOrder = state.shopSettings.minimumOrderValueTk ?: 0L
+        if (minOrder > 0L && state.cartSubtotalTk < minOrder) {
+            val msg = "Minimum order value is ${RustCore.formatPriceTk(minOrder)}."
+            _uiState.update { it.copy(lastError = msg) }
+            onFailure(msg)
+            return
+        }
+
         val payload = RustOrderPayload(
             customer_name = draft.fullName,
             phone = draft.phone,
@@ -259,27 +491,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
+            val uid = firebase.currentUid() ?: firebase.ensureSignedIn()?.uid.orEmpty()
             val now = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US).format(Date())
-            val expected = when (draft.deliveryArea) {
-                "inside_dhaka" -> "2–3 days (Inside Dhaka)"
-                "outside_dhaka" -> "2–4 days (Outside Dhaka)"
-                else -> "7 days (International)"
-            }
+            val deliveryFee = state.shopSettings.deliveryFeeFor(draft.deliveryArea) ?: 0L
+            val discount = draft.discountTk.coerceAtMost(validation.subtotalTk)
+            val total = (validation.subtotalTk - discount + deliveryFee).coerceAtLeast(0L)
             val orderNum = "DM-${100000 + (System.currentTimeMillis() % 899999)}"
             val order = Order(
                 id = orderNum,
+                userId = uid,
                 createdAt = now,
-                expectedDelivery = expected,
-                status = "Processing",
+                expectedDelivery = state.shopSettings.orderTrackingMethod,
+                status = "placed",
                 customerName = draft.fullName.trim(),
                 phone = draft.phone.trim(),
                 address = draft.streetAddress.trim(),
                 city = draft.cityDistrict.trim(),
                 deliveryArea = draft.deliveryArea,
                 paymentMethod = draft.paymentMethod,
+                couponCode = draft.promoCode,
                 subtotalTk = validation.subtotalTk,
-                deliveryTk = validation.deliveryTk,
-                totalTk = validation.totalTk,
+                deliveryTk = deliveryFee,
+                discountTk = discount,
+                totalTk = total,
                 items = state.cart.map {
                     OrderItem(
                         product = it.product,
@@ -304,7 +538,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val updatedAddrs = (listOf(newAddr) + state.addresses).distinctBy { it.streetAddress + it.phone }
                 repo.saveAddresses(updatedAddrs)
                 _uiState.update { it.copy(addresses = updatedAddrs) }
+                if (uid.isNotBlank()) firebase.writeUserDoc(uid, state.user, updatedAddrs)
             }
+
+            if (uid.isNotBlank()) {
+                firebase.writeOrder(uid, order)
+                firebase.writeCart(uid, emptyList())
+            }
+            firebase.logPurchase(order)
 
             val updatedOrders = listOf(order) + state.orders
             repo.saveOrders(updatedOrders)
@@ -313,6 +554,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     orders = updatedOrders,
                     cart = emptyList(),
+                    checkoutDraft = it.checkoutDraft.copy(promoCode = "", discountTk = 0L),
                     lastPlacedOrder = order,
                     lastError = null
                 )
@@ -338,6 +580,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             repo.saveCart(current)
             _uiState.update { it.copy(cart = current) }
+            firebase.currentUid()?.let { uid -> firebase.writeCart(uid, current) }
         }
     }
 
@@ -349,31 +592,63 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             orderId = orderId,
             productName = productName,
             reason = reason,
-            createdAt = now
+            createdAt = now,
+            status = "submitted"
         )
         viewModelScope.launch {
             val updatedReturns = listOf(req) + _uiState.value.returns
             val updatedOrders = _uiState.value.orders.map {
-                if (it.id == orderId) it.copy(status = "Returned") else it
+                if (it.id == orderId) it.copy(status = "returned") else it
             }
             repo.saveReturns(updatedReturns)
             repo.saveOrders(updatedOrders)
             _uiState.update {
                 it.copy(returns = updatedReturns, orders = updatedOrders, lastReturnRequest = req)
             }
+            firebase.currentUid()?.let { uid -> firebase.markOrderReturned(uid, orderId, req) }
         }
         return req
     }
 
+    // -------------------------------------------------------------------------
+    // Auth (Anonymous + Google Sign-In + User Profile)
+    // -------------------------------------------------------------------------
+
+    fun signInWithGoogleToken(idToken: String, onComplete: (Boolean, String?) -> Unit) {
+        viewModelScope.launch {
+            val res = firebase.signInWithGoogleIdToken(idToken)
+            res.onSuccess { fbUser ->
+                val profile = _uiState.value.user.copy(
+                    uid = fbUser.uid,
+                    name = fbUser.displayName ?: _uiState.value.user.name.ifBlank { "Dhaka Mart Member" },
+                    email = fbUser.email.orEmpty(),
+                    isLoggedIn = true,
+                    isGoogleSignedIn = true
+                )
+                repo.saveUser(profile)
+                _uiState.update { it.copy(user = profile) }
+                firebase.writeUserDoc(fbUser.uid, profile, _uiState.value.addresses)
+                attachUserListeners(fbUser.uid)
+                prefillCheckoutForUser()
+                onComplete(true, null)
+            }.onFailure { err ->
+                onComplete(false, err.message ?: "Google Sign-In failed.")
+            }
+        }
+    }
+
     fun loginOrRegister(name: String, phone: String) {
         viewModelScope.launch {
-            val user = UserProfile(
-                name = name.ifBlank { "Dhaka Mart Customer" },
+            val uid = firebase.currentUid() ?: firebase.ensureSignedIn()?.uid.orEmpty()
+            val user = _uiState.value.user.copy(
+                uid = uid,
+                name = name.ifBlank { _uiState.value.user.name.ifBlank { "Dhaka Mart Customer" } },
                 phone = phone.trim(),
                 isLoggedIn = true
             )
             repo.saveUser(user)
             _uiState.update { it.copy(user = user) }
+            if (uid.isNotBlank()) firebase.writeUserDoc(uid, user, _uiState.value.addresses)
             prefillCheckoutForUser()
         }
     }
@@ -383,6 +658,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val cleared = UserProfile()
             repo.saveUser(cleared)
             _uiState.update { it.copy(user = cleared) }
+            val anonUser = firebase.signOutToAnonymous()
+            if (anonUser != null) {
+                _uiState.update { it.copy(user = UserProfile(uid = anonUser.uid)) }
+                attachUserListeners(anonUser.uid)
+            }
         }
     }
 
@@ -394,6 +674,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (idx >= 0) nextList[idx] = address else nextList.add(0, address)
             repo.saveAddresses(nextList)
             _uiState.update { it.copy(addresses = nextList) }
+            firebase.currentUid()?.let { uid -> firebase.writeUserDoc(uid, _uiState.value.user, nextList) }
         }
     }
 
@@ -402,6 +683,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val nextList = _uiState.value.addresses.filterNot { it.id == id }
             repo.saveAddresses(nextList)
             _uiState.update { it.copy(addresses = nextList) }
+            firebase.currentUid()?.let { uid -> firebase.writeUserDoc(uid, _uiState.value.user, nextList) }
         }
     }
 

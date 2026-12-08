@@ -4,7 +4,8 @@
     "name": "Dhanmondi",
     "address": "Rupayan ZR Plaza, House-46, Satmosjid Road, Dhanmondi",
     "phone": "01794561702",
-    "hours": "10:00 AM \u2013 9:30 PM (To confirm with shop)",
+    "hours": "10:00 AM \u2013 9:30 PM",
+    "image": "brand/section-bridal-heritage-1.jpg",
     "lat": 23.7465,
     "lng": 90.3712,
     "collections": [
@@ -20,7 +21,8 @@
     "name": "Mirpur 1",
     "address": "2/9 Bardhanbari, Dhaka-1216",
     "phone": "01958344155",
-    "hours": "10:00 AM \u2013 9:30 PM (To confirm with shop)",
+    "hours": "10:00 AM \u2013 9:30 PM",
+    "image": "brand/section-kanchipuram-1.jpg",
     "lat": 23.7956,
     "lng": 90.3537,
     "collections": [
@@ -36,7 +38,8 @@
     "name": "Uttara",
     "address": "16 Garibe Nawaz Avenue, Sector 11, Uttara",
     "phone": "01980505556",
-    "hours": "10:00 AM \u2013 9:30 PM (To confirm with shop)",
+    "hours": "10:00 AM \u2013 9:30 PM",
+    "image": "brand/section-ethnic-haven-1.jpg",
     "lat": 23.8759,
     "lng": 90.3894,
     "collections": [

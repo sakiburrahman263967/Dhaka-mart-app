@@ -1,0 +1,142 @@
+[
+  {
+    "name": "Saree",
+    "slug": "saree",
+    "product_count": 914
+  },
+  {
+    "name": "Kanchipuram",
+    "slug": "kanchipuram-saree",
+    "product_count": 290
+  },
+  {
+    "name": "Soft Silk",
+    "slug": "soft-silk",
+    "product_count": 295
+  },
+  {
+    "name": "Boutique",
+    "slug": "boutique-saree",
+    "product_count": 147
+  },
+  {
+    "name": "Khaddi",
+    "slug": "khaddi-saree",
+    "product_count": 144
+  },
+  {
+    "name": "Half Silk",
+    "slug": "half-silk",
+    "product_count": 82
+  },
+  {
+    "name": "Party Saree",
+    "slug": "party-saree",
+    "product_count": 76
+  },
+  {
+    "name": "Patola",
+    "slug": "patola-saree",
+    "product_count": 64
+  },
+  {
+    "name": "Inspired Gadwal",
+    "slug": "inspired-gadwal-saree",
+    "product_count": 62
+  },
+  {
+    "name": "Georgette",
+    "slug": "georgette-saree",
+    "product_count": 56
+  },
+  {
+    "name": "Velvet",
+    "slug": "velvet-saree",
+    "product_count": 35
+  },
+  {
+    "name": "Net",
+    "slug": "net-saree",
+    "product_count": 36
+  },
+  {
+    "name": "Kashmiri Kani",
+    "slug": "kashmiri-kani-saree",
+    "product_count": 33
+  },
+  {
+    "name": "Bridal",
+    "slug": "bridal",
+    "product_count": 29
+  },
+  {
+    "name": "Katan",
+    "slug": "katan-saree",
+    "product_count": 21
+  },
+  {
+    "name": "Linen",
+    "slug": "linen-saree",
+    "product_count": 22
+  },
+  {
+    "name": "Bridal Dupatta",
+    "slug": "bridal-dupatta",
+    "product_count": 21
+  },
+  {
+    "name": "Tussar",
+    "slug": "tussar-saree",
+    "product_count": 18
+  },
+  {
+    "name": "Cotton",
+    "slug": "cotton-saree",
+    "product_count": 17
+  },
+  {
+    "name": "Muslin",
+    "slug": "muslin-saree",
+    "product_count": 11
+  },
+  {
+    "name": "Jamdani",
+    "slug": "jamdani-saree",
+    "product_count": 10
+  },
+  {
+    "name": "Tissue",
+    "slug": "tissue-saree",
+    "product_count": 7
+  },
+  {
+    "name": "Dress",
+    "slug": "dress",
+    "product_count": 5
+  },
+  {
+    "name": "Organza",
+    "slug": "organza-saree",
+    "product_count": 3
+  },
+  {
+    "name": "Traditional Saree",
+    "slug": "traditional-saree",
+    "product_count": 404
+  },
+  {
+    "name": "Exclusive Saree",
+    "slug": "exclusive-saree-1",
+    "product_count": 321
+  },
+  {
+    "name": "New In",
+    "slug": "new-in",
+    "product_count": 59
+  },
+  {
+    "name": "Sale",
+    "slug": "sale",
+    "product_count": 0
+  }
+]

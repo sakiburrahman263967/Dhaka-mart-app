@@ -3,6 +3,9 @@ package com.dhakamart.sareeapp.ui.screens
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -37,7 +40,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.dhakamart.sareeapp.core.RustCore
 import com.dhakamart.sareeapp.model.*
 import com.dhakamart.sareeapp.ui.components.*
 import com.dhakamart.sareeapp.ui.state.AppUiState
@@ -67,13 +69,13 @@ fun HomeScreen(
     onOpenOutletDetail: (Outlet) -> Unit
 ) {
     val context = LocalContext.current
-    var playHeroVideo by remember { mutableStateOf(false) }
+    var videoFailed by remember { mutableStateOf(false) }
 
     val slides = remember {
         listOf(
             HeroSlide(
                 title = "Dhaka Mart Couture",
-                subtitle = "Watch our heritage saree showcase",
+                subtitle = "Heritage sarees in motion",
                 cta = "Shop Kanchipuram",
                 targetCategorySlug = "kanchipuram-saree",
                 targetCategoryName = "Kanchipuram",
@@ -119,12 +121,14 @@ fun HomeScreen(
         )
     }
 
+    val wishlistSlugs = remember(state.wishlist) { state.wishlist.map { it.slug }.toSet() }
+
     Box(modifier = Modifier.fillMaxSize().background(DhakaTokens.BgSurface)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 84.dp)
         ) {
-            item {
+            item(key = "topbar") {
                 NeuTopBar(
                     onSearchClick = onOpenSearch,
                     onWishlistClick = onOpenWishlist,
@@ -133,8 +137,8 @@ fun HomeScreen(
                 )
             }
 
-            // Hero Slider (Slide 1 YouTube video 4t-V3O0g6Lg + poster fallback, Slides 2+ banners)
-            item {
+            // Hero Slider (Slide 1 YouTube autoplay muted loop with dhakamart.fashion origin)
+            item(key = "hero") {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     HorizontalPager(
                         state = pagerState,
@@ -151,38 +155,37 @@ fun HomeScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(190.dp)
+                                        .height(200.dp)
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(DhakaTokens.ShadowLight)
                                 ) {
-                                    if (slide.isVideo && playHeroVideo) {
+                                    AssetOrUrlImage(
+                                        model = slide.imageAsset,
+                                        contentDescription = slide.title,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (slide.isVideo && !videoFailed) {
                                         YouTubeHeroEmbed(
                                             videoId = "4t-V3O0g6Lg",
+                                            onError = { videoFailed = true },
                                             modifier = Modifier.fillMaxSize()
                                         )
-                                    } else {
-                                        AssetOrUrlImage(
-                                            model = slide.imageAsset,
-                                            contentDescription = slide.title,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                        if (slide.isVideo) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.Center)
-                                                    .size(56.dp)
-                                                    .neuRaised(28.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable { playHeroVideo = true },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    Icons.Filled.PlayArrow,
-                                                    contentDescription = "Play video",
-                                                    tint = DhakaTokens.AccentRed,
-                                                    modifier = Modifier.size(30.dp)
-                                                )
-                                            }
+                                    } else if (slide.isVideo && videoFailed) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .size(52.dp)
+                                                .neuRaised(26.dp)
+                                                .clip(CircleShape)
+                                                .clickable { videoFailed = false },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.PlayArrow,
+                                                contentDescription = "Retry video",
+                                                tint = DhakaTokens.AccentRed,
+                                                modifier = Modifier.size(28.dp)
+                                            )
                                         }
                                     }
                                 }
@@ -242,17 +245,17 @@ fun HomeScreen(
             }
 
             // Shop by Category
-            item {
+            item(key = "categories_row") {
                 SectionHeader(
                     title = "Shop by Category",
-                    actionText = "All",
+                    actionText = "All (${state.categories.size})",
                     onAction = { onOpenCategory("saree", "All Sarees") }
                 )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(homeCategoryTiles) { (name, slug, img) ->
+                    items(homeCategoryTiles, key = { it.second }) { (name, slug, img) ->
                         Column(
                             modifier = Modifier
                                 .width(116.dp)
@@ -283,41 +286,41 @@ fun HomeScreen(
             }
 
             // New In 2-column grid
-            item {
+            item(key = "new_in_header") {
                 SectionHeader(
                     title = "New In",
                     actionText = "View all",
                     onAction = { onOpenCategory("new-in", "New In") }
                 )
-                if (state.isLoadingCatalogue) {
-                    NeuSkeletonGrid()
-                } else {
-                    val items4 = state.homeNewIn.take(4)
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+            }
+            if (state.isLoadingCatalogue) {
+                item(key = "skeleton") { NeuSkeletonGrid() }
+            } else {
+                val pairs = state.homeNewIn.take(4).chunked(2)
+                items(pairs, key = { it.first().slug }) { pair ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        items4.chunked(2).forEach { pair ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                pair.forEach { prod ->
-                                    NeuProductCard(
-                                        product = prod,
-                                        isWishlisted = state.wishlist.any { it.slug == prod.slug },
-                                        onClick = { onOpenProduct(prod) },
-                                        onWishlistToggle = { onToggleWishlist(prod) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
-                            }
+                        pair.forEach { prod ->
+                            NeuProductCard(
+                                product = prod,
+                                isWishlisted = prod.slug in wishlistSlugs,
+                                onClick = { onOpenProduct(prod) },
+                                onWishlistToggle = { onToggleWishlist(prod) },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
+                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
 
             // Festive Edit Banner
-            item {
-                Spacer(modifier = Modifier.height(20.dp))
+            item(key = "festive_banner") {
+                Spacer(modifier = Modifier.height(12.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -364,19 +367,21 @@ fun HomeScreen(
             }
 
             // Shop by Occasion
-            item {
+            item(key = "occasion") {
                 SectionHeader(title = "Shop by Occasion")
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    val occasions = listOf(
+                val occasions = remember {
+                    listOf(
                         Triple("Wedding", "bridal", "Bridal"),
                         Triple("Party", "party-saree", "Party Saree"),
                         Triple("Festive", "kanchipuram-saree", "Kanchipuram"),
                         Triple("Traditional", "jamdani-saree", "Jamdani")
                     )
-                    items(occasions) { (label, slug, catTitle) ->
+                }
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(occasions, key = { it.second }) { (label, slug, catTitle) ->
                         NeuChip(
                             label = label,
                             selected = false,
@@ -387,7 +392,7 @@ fun HomeScreen(
             }
 
             // Best Sellers horizontal strip
-            item {
+            item(key = "best_sellers") {
                 SectionHeader(
                     title = "Best Sellers",
                     actionText = "See all",
@@ -397,10 +402,10 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    items(state.homeBestSellers) { prod ->
+                    items(state.homeBestSellers, key = { it.slug }) { prod ->
                         NeuProductCard(
                             product = prod,
-                            isWishlisted = state.wishlist.any { it.slug == prod.slug },
+                            isWishlisted = prod.slug in wishlistSlugs,
                             onClick = { onOpenProduct(prod) },
                             onWishlistToggle = { onToggleWishlist(prod) },
                             modifier = Modifier.width(172.dp)
@@ -409,8 +414,8 @@ fun HomeScreen(
                 }
             }
 
-            // Visit Our Outlets strip
-            item {
+            // Visit Our Outlets footer section — real address AND outlet photo
+            item(key = "outlets_footer") {
                 SectionHeader(
                     title = "Visit Our Outlets",
                     actionText = "All outlets",
@@ -418,17 +423,26 @@ fun HomeScreen(
                 )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    items(state.outlets) { outlet ->
+                    items(state.outlets, key = { it.id }) { outlet ->
                         Column(
                             modifier = Modifier
-                                .width(230.dp)
+                                .width(260.dp)
                                 .neuRaised(20.dp)
                                 .clip(RoundedCornerShape(20.dp))
                                 .clickable { onOpenOutletDetail(outlet) }
-                                .padding(14.dp)
+                                .padding(12.dp)
                         ) {
+                            AssetOrUrlImage(
+                                model = outlet.assetImageModel,
+                                contentDescription = outlet.name,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(112.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
                             Text(outlet.name, style = DhakaTokens.Heading2)
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
@@ -454,8 +468,8 @@ fun HomeScreen(
                 }
             }
 
-            // Trust Badges Footer Strip (from ASSETS.md)
-            item {
+            // Trust Badges Footer Strip
+            item(key = "trust_badges") {
                 Spacer(modifier = Modifier.height(20.dp))
                 Row(
                     modifier = Modifier
@@ -530,7 +544,7 @@ private fun SectionHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 10.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -543,23 +557,147 @@ private fun SectionHeader(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun YouTubeHeroEmbed(videoId: String, modifier: Modifier = Modifier) {
-    val embedUrl =
-        "https://www.youtube.com/embed/$videoId?autoplay=1&mute=1&loop=1&playlist=$videoId&controls=0&modestbranding=1&rel=0&playsinline=1"
+private fun YouTubeHeroEmbed(
+    videoId: String,
+    onError: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val iframeHtml = remember(videoId) {
+        """
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+          <meta name="referrer" content="strict-origin-when-cross-origin">
+          <style>
+            html, body { margin:0; padding:0; width:100%; height:100%; background:#000; overflow:hidden; }
+            #player, iframe { width:100%; height:100%; border:0; display:block; }
+          </style>
+        </head>
+        <body>
+          <div id="player"></div>
+          <script>
+            var tag = document.createElement('script');
+            tag.src = 'https://www.youtube.com/iframe_api';
+            var firstScript = document.getElementsByTagName('script')[0];
+            firstScript.parentNode.insertBefore(tag, firstScript);
+
+            var player;
+            function onYouTubeIframeAPIReady() {
+              player = new YT.Player('player', {
+                host: 'https://www.youtube-nocookie.com',
+                videoId: '$videoId',
+                playerVars: {
+                  autoplay: 1,
+                  mute: 1,
+                  loop: 1,
+                  playlist: '$videoId',
+                  controls: 0,
+                  modestbranding: 1,
+                  rel: 0,
+                  playsinline: 1,
+                  fs: 0,
+                  disablekb: 1,
+                  iv_load_policy: 3,
+                  enablejsapi: 1,
+                  origin: 'https://dhakamart.fashion'
+                },
+                events: {
+                  onReady: function(e) {
+                    e.target.mute();
+                    e.target.playVideo();
+                  },
+                  onStateChange: function(e) {
+                    if (e.data === YT.PlayerState.ENDED) {
+                      e.target.seekTo(0);
+                      e.target.playVideo();
+                    }
+                  },
+                  onError: function() {
+                    if (window.DhakaBridge && window.DhakaBridge.onPlayerError) {
+                      window.DhakaBridge.onPlayerError();
+                    }
+                  }
+                }
+              });
+            }
+          </script>
+        </body>
+        </html>
+        """.trimIndent()
+    }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.apply {
+                stopLoading()
+                destroy()
+            }
+            webViewRef = null
+        }
+    }
     AndroidView(
         factory = { ctx ->
             WebView(ctx).apply {
-                settings.javaScriptEnabled = true
-                settings.mediaPlaybackRequiresUserGesture = false
-                webViewClient = WebViewClient()
-                loadUrl(embedUrl)
+                val wv = this
+                android.webkit.CookieManager.getInstance().apply {
+                    setAcceptCookie(true)
+                    setAcceptThirdPartyCookies(wv, true)
+                }
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
+                    loadWithOverviewMode = true
+                    useWideViewPort = true
+                    mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                    userAgentString = userAgentString.replace("; wv)", ")")
+                }
+                addJavascriptInterface(
+                    object {
+                        @android.webkit.JavascriptInterface
+                        fun onPlayerError() {
+                            post { onError() }
+                        }
+                    },
+                    "DhakaBridge"
+                )
+                webChromeClient = WebChromeClient()
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        val url = request?.url?.toString() ?: return false
+                        if (url.startsWith("https://www.youtube.com/watch") ||
+                            url.startsWith("https://m.youtube.com/watch") ||
+                            url.startsWith("https://youtu.be/")
+                        ) {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            }
+                            return true
+                        }
+                        return url.startsWith("intent:")
+                    }
+
+                    override fun onReceivedError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        error: android.webkit.WebResourceError?
+                    ) {
+                        if (request?.isForMainFrame == true) {
+                            onError()
+                        }
+                    }
+                }
+                loadDataWithBaseURL("https://dhakamart.fashion/", iframeHtml, "text/html", "utf-8", null)
+                webViewRef = this
             }
         },
         modifier = modifier
     )
 }
 
-/** Screen 10: Category List (all 12 categories from Section 3) */
+/** Screen 10: Category List (all 28 categories synced from dhakamart.fashion) */
 @Composable
 fun CategoryListScreen(
     state: AppUiState,
@@ -570,15 +708,31 @@ fun CategoryListScreen(
     val categoryImageMap = remember {
         mapOf(
             "saree" to "file:///android_asset/brand/category-kanchipuram.jpg",
-            "bridal" to "file:///android_asset/brand/section-bridal-heritage-2.jpg",
-            "party-saree" to "file:///android_asset/brand/category-party-wear.jpg",
             "kanchipuram-saree" to "file:///android_asset/brand/section-kanchipuram-2.jpg",
-            "katan-saree" to "file:///android_asset/brand/section-boutique-paradise-2.jpg",
-            "jamdani-saree" to "file:///android_asset/brand/section-ethnic-haven-2.jpg",
-            "georgette-saree" to "file:///android_asset/brand/category-inspired-gadwal.jpg",
+            "soft-silk" to "file:///android_asset/brand/section-kanchipuram-1.jpg",
+            "boutique-saree" to "file:///android_asset/brand/section-boutique-paradise-2.jpg",
+            "khaddi-saree" to "file:///android_asset/brand/category-khaddi.jpg",
+            "half-silk" to "file:///android_asset/brand/section-inspired-gadwal-2.jpg",
+            "party-saree" to "file:///android_asset/brand/category-party-wear.jpg",
+            "patola-saree" to "file:///android_asset/brand/category-traditional-collection.jpg",
+            "inspired-gadwal-saree" to "file:///android_asset/brand/category-inspired-gadwal.jpg",
+            "georgette-saree" to "file:///android_asset/brand/section-ethnic-haven-1.jpg",
+            "velvet-saree" to "file:///android_asset/brand/section-bridal-heritage-1.jpg",
+            "net-saree" to "file:///android_asset/brand/category-party-wear.jpg",
             "kashmiri-kani-saree" to "file:///android_asset/brand/section-inspired-gadwal-2.jpg",
+            "bridal" to "file:///android_asset/brand/section-bridal-heritage-2.jpg",
+            "katan-saree" to "file:///android_asset/brand/section-boutique-paradise-2.jpg",
+            "linen-saree" to "file:///android_asset/brand/section-ethnic-haven-2.jpg",
             "bridal-dupatta" to "file:///android_asset/brand/section-bridal-heritage-1.jpg",
+            "tussar-saree" to "file:///android_asset/brand/category-traditional-collection.jpg",
+            "cotton-saree" to "file:///android_asset/brand/section-ethnic-haven-2.jpg",
+            "muslin-saree" to "file:///android_asset/brand/section-boutique-paradise-1.jpg",
+            "jamdani-saree" to "file:///android_asset/brand/section-ethnic-haven-2.jpg",
+            "tissue-saree" to "file:///android_asset/brand/category-lehenga.jpg",
             "dress" to "file:///android_asset/brand/category-dress.jpg",
+            "organza-saree" to "file:///android_asset/brand/category-new-in.jpg",
+            "traditional-saree" to "file:///android_asset/brand/category-traditional-collection.jpg",
+            "exclusive-saree-1" to "file:///android_asset/brand/section-bridal-heritage-2.jpg",
             "new-in" to "file:///android_asset/brand/category-new-in.jpg",
             "sale" to "file:///android_asset/brand/section-boutique-paradise-1.jpg"
         )
@@ -586,7 +740,7 @@ fun CategoryListScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(DhakaTokens.BgSurface)) {
         NeuTopBar(
-            title = "Categories",
+            title = "Categories (${state.categories.size})",
             onSearchClick = onOpenSearch,
             onCartClick = onOpenCart,
             cartCount = state.cartCount
@@ -598,7 +752,7 @@ fun CategoryListScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            items(state.categories) { cat ->
+            items(state.categories, key = { it.slug }) { cat ->
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -635,6 +789,7 @@ fun CategoryGridScreen(
     categorySlug: String,
     categoryName: String,
     state: AppUiState,
+    onSearchAsync: suspend (String, String, Long, Long, String, String, String, Int, Int) -> SearchResult,
     onBack: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenCart: () -> Unit,
@@ -646,20 +801,32 @@ fun CategoryGridScreen(
     var page by remember { mutableIntStateOf(1) }
     var showFilterSheet by remember { mutableStateOf(false) }
     var showSortSheet by remember { mutableStateOf(false) }
+    var itemsList by remember { mutableStateOf<List<Product>>(emptyList()) }
+    var totalCount by remember { mutableIntStateOf(0) }
+    var availableColours by remember { mutableStateOf<List<String>>(emptyList()) }
+    var availableFabrics by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
 
-    val searchResult by remember(categorySlug, sortMode, filterState, page) {
-        derivedStateOf {
-            RustCore.searchProducts(
-                category = categorySlug,
-                minPrice = filterState.minPriceTk,
-                maxPrice = filterState.maxPriceTk,
-                colour = filterState.colour,
-                fabric = filterState.fabric,
-                sortMode = sortMode.key,
-                page = 1,
-                limit = page * 20
-            )
-        }
+    val wishlistSlugs = remember(state.wishlist) { state.wishlist.map { it.slug }.toSet() }
+
+    LaunchedEffect(categorySlug, sortMode, filterState, page, state.catalogueVersion) {
+        if (page == 1 && itemsList.isEmpty()) isLoading = true
+        val res = onSearchAsync(
+            "",
+            categorySlug,
+            filterState.minPriceTk,
+            filterState.maxPriceTk,
+            filterState.colour,
+            filterState.fabric,
+            sortMode.key,
+            page,
+            20
+        )
+        itemsList = if (page == 1) res.data else (itemsList + res.data).distinctBy { it.slug }
+        totalCount = res.total
+        availableColours = res.availableColours
+        availableFabrics = res.availableFabrics
+        isLoading = false
     }
 
     Column(modifier = Modifier.fillMaxSize().background(DhakaTokens.BgSurface)) {
@@ -672,7 +839,6 @@ fun CategoryGridScreen(
             cartCount = state.cartCount
         )
 
-        // Result count + Sort / Filter row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -681,7 +847,7 @@ fun CategoryGridScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "${searchResult.total} products",
+                text = "$totalCount products",
                 style = DhakaTokens.Caption.copy(fontWeight = FontWeight.SemiBold)
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -698,17 +864,19 @@ fun CategoryGridScreen(
             }
         }
 
-        if (searchResult.data.isEmpty()) {
+        if (isLoading) {
+            NeuSkeletonGrid(modifier = Modifier.weight(1f))
+        } else if (itemsList.isEmpty()) {
             NeuEmptyState(
                 icon = Icons.Outlined.ShoppingBag,
                 title = "No products in this category yet",
-                subtitle = if (categorySlug == "sale")
-                    "Sale discounts are awaiting confirmation from Dhaka Mart."
-                else
-                    "Try clearing your filters or browsing another category.",
+                subtitle = "Try clearing your filters or browsing another category.",
                 ctaText = if (filterState.activeCount > 0) "Reset Filters" else "Browse All Sarees",
                 onCtaClick = {
-                    if (filterState.activeCount > 0) filterState = FilterState() else onBack()
+                    if (filterState.activeCount > 0) {
+                        filterState = FilterState()
+                        page = 1
+                    } else onBack()
                 },
                 modifier = Modifier.weight(1f)
             )
@@ -720,19 +888,19 @@ fun CategoryGridScreen(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(searchResult.data, key = { it.slug }) { prod ->
+                items(itemsList, key = { it.slug }) { prod ->
                     NeuProductCard(
                         product = prod,
-                        isWishlisted = state.wishlist.any { it.slug == prod.slug },
+                        isWishlisted = prod.slug in wishlistSlugs,
                         onClick = { onOpenProduct(prod) },
                         onWishlistToggle = { onToggleWishlist(prod) }
                     )
                 }
 
-                if (searchResult.data.size < searchResult.total) {
+                if (itemsList.size < totalCount) {
                     item(span = { GridItemSpan(2) }) {
                         NeuSecondaryButton(
-                            text = "Load more (${searchResult.total - searchResult.data.size} remaining)",
+                            text = "Load more (${totalCount - itemsList.size} remaining)",
                             onClick = { page += 1 },
                             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
                         )
@@ -742,7 +910,6 @@ fun CategoryGridScreen(
         }
     }
 
-    // Screen 12: Filter Sheet
     if (showFilterSheet) {
         ModalBottomSheet(
             onDismissRequest = { showFilterSheet = false },
@@ -751,8 +918,8 @@ fun CategoryGridScreen(
         ) {
             FilterSheetContent(
                 initial = filterState,
-                availableColours = searchResult.availableColours,
-                availableFabrics = searchResult.availableFabrics,
+                availableColours = availableColours,
+                availableFabrics = availableFabrics,
                 onApply = {
                     filterState = it
                     page = 1
@@ -767,7 +934,6 @@ fun CategoryGridScreen(
         }
     }
 
-    // Screen 13: Sort Sheet
     if (showSortSheet) {
         ModalBottomSheet(
             onDismissRequest = { showSortSheet = false },

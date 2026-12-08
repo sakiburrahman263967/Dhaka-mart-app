@@ -1,0 +1,175 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Validation helpers
+    function isValidUserDoc(data, uid) {
+      return data.keys().hasAll(['uid']) &&
+        data.keys().hasOnly(['uid', 'name', 'phone', 'email', 'addresses', 'updatedAt']) &&
+        data.uid is string && data.uid == uid &&
+        (!('name' in data) || (data.name is string && data.name.size() <= 120)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('addresses' in data) || (data.addresses is list && data.addresses.size() <= 20)) &&
+        (!('updatedAt' in data) || data.updatedAt is int || data.updatedAt is float);
+    }
+
+    function isValidCartDoc(data, uid) {
+      return data.keys().hasAll(['ownerUid', 'items']) &&
+        data.keys().hasOnly(['ownerUid', 'items', 'updatedAt']) &&
+        data.ownerUid is string && data.ownerUid == uid &&
+        data.items is list && data.items.size() <= 100 &&
+        (data.items.size() == 0 || data.items[0] is map) &&
+        (!('updatedAt' in data) || data.updatedAt is int || data.updatedAt is float);
+    }
+
+    function isValidWishlistDoc(data, uid) {
+      return data.keys().hasAll(['ownerUid', 'items']) &&
+        data.keys().hasOnly(['ownerUid', 'items', 'updatedAt']) &&
+        data.ownerUid is string && data.ownerUid == uid &&
+        data.items is list && data.items.size() <= 200 &&
+        (data.items.size() == 0 || data.items[0] is map) &&
+        (!('updatedAt' in data) || data.updatedAt is int || data.updatedAt is float);
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'status', 'customerName', 'phone',
+          'address', 'city', 'subtotalTk', 'totalTk', 'items'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'status', 'createdAt', 'updatedAt', 'expectedDelivery',
+          'customerName', 'phone', 'address', 'city', 'deliveryArea', 'paymentMethod',
+          'couponCode', 'subtotalTk', 'deliveryTk', 'discountTk', 'totalTk', 'items', 'isGuest'
+        ]) &&
+        data.id is string && data.id.size() >= 1 && data.id.size() <= 64 &&
+        data.userId is string && data.userId == request.auth.uid &&
+        data.status in ['placed', 'confirmed', 'shipped', 'delivered', 'returned'] &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+        data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 40 &&
+        data.address is string && data.address.size() >= 3 && data.address.size() <= 400 &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 100 &&
+        data.subtotalTk is int && data.subtotalTk >= 0 &&
+        data.totalTk is int && data.totalTk >= 0 &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 100 &&
+        data.items[0] is map &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 80)) &&
+        (!('updatedAt' in data) || data.updatedAt is int || data.updatedAt is float) &&
+        (!('expectedDelivery' in data) || (data.expectedDelivery is string && data.expectedDelivery.size() <= 160)) &&
+        (!('deliveryArea' in data) || (data.deliveryArea is string && data.deliveryArea.size() <= 60)) &&
+        (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 80)) &&
+        (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 60)) &&
+        (!('deliveryTk' in data) || (data.deliveryTk is int && data.deliveryTk >= 0)) &&
+        (!('discountTk' in data) || (data.discountTk is int && data.discountTk >= 0)) &&
+        (!('isGuest' in data) || data.isGuest is bool);
+    }
+
+    function isValidReturn(data) {
+      return data.keys().hasAll(['requestNumber', 'userId', 'orderId', 'productName', 'reason']) &&
+        data.keys().hasOnly(['requestNumber', 'userId', 'orderId', 'productName', 'reason', 'createdAt', 'status']) &&
+        data.requestNumber is string && data.requestNumber.size() >= 1 && data.requestNumber.size() <= 64 &&
+        data.userId is string && data.userId == request.auth.uid &&
+        data.orderId is string && isValidId(data.orderId) &&
+        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 240 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 240 &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 80)) &&
+        (!('status' in data) || (data.status is string && data.status.size() <= 120));
+    }
+
+    // Public catalogue & shop configuration collections (read-only for clients; shop owner edits in Firebase Console)
+    match /products/{productSlug} {
+      allow get, list: if true;
+      allow write: if false;
+    }
+
+    match /categories/{categorySlug} {
+      allow get, list: if true;
+      allow write: if false;
+    }
+
+    match /outlets/{outletId} {
+      allow get, list: if true;
+      allow write: if false;
+    }
+
+    match /settings/{settingId} {
+      allow get, list: if true;
+      allow write: if false;
+    }
+
+    // Owner-isolated PII & user documents
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(uid) && request.auth.uid == uid && isValidUserDoc(incoming(), uid);
+      allow update: if isSignedIn() && isValidId(uid) && request.auth.uid == uid &&
+        isValidUserDoc(incoming(), uid) &&
+        incoming().uid == existing().uid;
+      allow delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+    }
+
+    match /carts/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+      allow create, update: if isSignedIn() && isValidId(uid) && request.auth.uid == uid && isValidCartDoc(incoming(), uid);
+      allow delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+    }
+
+    match /wishlists/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if false;
+      allow create, update: if isSignedIn() && isValidId(uid) && request.auth.uid == uid && isValidWishlistDoc(incoming(), uid);
+      allow delete: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+    }
+
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().id == orderId &&
+        incoming().status == 'placed';
+      allow update: if isSignedIn() && isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        existing().userId == request.auth.uid &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        existing().status != 'returned' &&
+        incoming().status == 'returned' &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /returns/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(requestId) &&
+        isValidReturn(incoming()) &&
+        exists(/databases/$(database)/documents/orders/$(incoming().orderId)) &&
+        get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.userId == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}

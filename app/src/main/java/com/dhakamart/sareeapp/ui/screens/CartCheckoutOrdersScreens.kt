@@ -40,6 +40,7 @@ import com.dhakamart.sareeapp.core.RustCore
 import com.dhakamart.sareeapp.model.AppLanguage
 import com.dhakamart.sareeapp.model.Order
 import com.dhakamart.sareeapp.model.ReturnRequest
+import com.dhakamart.sareeapp.model.ShopSettings
 import com.dhakamart.sareeapp.ui.components.*
 import com.dhakamart.sareeapp.ui.state.AppUiState
 import com.dhakamart.sareeapp.ui.state.CheckoutDraft
@@ -52,6 +53,7 @@ fun CartScreen(
     onBack: () -> Unit,
     onUpdateQty: (slug: String, colour: String, delta: Int) -> Unit,
     onRemove: (slug: String, colour: String) -> Unit,
+    onApplyCoupon: (String) -> String?,
     onCheckout: () -> Unit,
     onContinueShopping: () -> Unit
 ) {
@@ -156,31 +158,33 @@ fun CartScreen(
                 }
             }
 
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .neuRaised(20.dp)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Promo Code", style = DhakaTokens.Heading2)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        NeuTextField(
-                            value = promoInput,
-                            onValueChange = { promoInput = it },
-                            placeholder = "Enter promo code",
-                            modifier = Modifier.weight(1f)
-                        )
-                        NeuSecondaryButton(
-                            text = "Apply",
-                            onClick = {
-                                promoNote = "Active coupon rules are confirmed directly with Dhaka Mart."
-                            }
-                        )
-                    }
-                    if (promoNote != null) {
-                        Text(promoNote!!, style = DhakaTokens.Caption)
+            if (state.shopSettings.coupons.isNotEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .neuRaised(20.dp)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Promo Code", style = DhakaTokens.Heading2)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            NeuTextField(
+                                value = promoInput,
+                                onValueChange = { promoInput = it },
+                                placeholder = "Enter promo code",
+                                modifier = Modifier.weight(1f)
+                            )
+                            NeuSecondaryButton(
+                                text = "Apply",
+                                onClick = {
+                                    promoNote = onApplyCoupon(promoInput)
+                                }
+                            )
+                        }
+                        if (promoNote != null) {
+                            Text(promoNote!!, style = DhakaTokens.Caption)
+                        }
                     }
                 }
             }
@@ -194,13 +198,23 @@ fun CartScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SummaryLine("Subtotal", RustCore.formatPriceTk(state.cartSubtotalTk))
-                    SummaryLine("Delivery charge", "To confirm with shop")
+                    if (state.checkoutDraft.discountTk > 0L) {
+                        SummaryLine(
+                            "Discount (${state.checkoutDraft.promoCode})",
+                            "-${RustCore.formatPriceTk(state.checkoutDraft.discountTk)}"
+                        )
+                    }
+                    state.selectedDeliveryFeeTk?.let { fee ->
+                        SummaryLine("Delivery charge", RustCore.formatPriceTk(fee))
+                    }
                     GoldAccentRule()
-                    SummaryLine("Total", RustCore.formatPriceTk(state.cartSubtotalTk), highlight = true)
+                    SummaryLine("Total", RustCore.formatPriceTk(state.payableTotalTk), highlight = true)
                 }
             }
         }
 
+        val minOrder = state.shopSettings.minimumOrderValueTk
+        val belowMin = minOrder != null && minOrder > 0L && state.cartSubtotalTk < minOrder
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -208,8 +222,16 @@ fun CartScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (belowMin && minOrder != null) {
+                Text(
+                    text = "Minimum order value is ${RustCore.formatPriceTk(minOrder)}.",
+                    color = DhakaTokens.AlertRed,
+                    fontSize = 12.sp
+                )
+            }
             NeuPrimaryButton(
                 text = "Proceed to Checkout",
+                enabled = !belowMin,
                 onClick = onCheckout,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -381,7 +403,7 @@ fun CheckoutAddressScreen(
     }
 }
 
-/** Screen 21: Checkout — Delivery Options (English + Bangla for trust) */
+/** Screen 21: Checkout — Delivery Options */
 @Composable
 fun CheckoutDeliveryScreen(
     state: AppUiState,
@@ -392,9 +414,9 @@ fun CheckoutDeliveryScreen(
     val draft = state.checkoutDraft
     val isBn = state.language == AppLanguage.BN
     val options = listOf(
-        Triple("inside_dhaka", "Inside Dhaka — 2–3 days", "ঢাকার ভেতরে ২–৩ দিন (চার্জ কনফার্ম করা হবে)"),
-        Triple("outside_dhaka", "Outside Dhaka — 2–4 days", "ঢাকার বাইরে ২–৪ দিন (চার্জ কনফার্ম করা হবে)"),
-        Triple("international", "International — 7 days", "আন্তর্জাতিক ডেলিভারি ৭ দিন (চার্জ কনফার্ম করা হবে)")
+        "inside_dhaka" to (if (isBn) "ঢাকার ভেতরে" else "Inside Dhaka"),
+        "outside_dhaka" to (if (isBn) "ঢাকার বাইরে" else "Outside Dhaka"),
+        "international" to (if (isBn) "আন্তর্জাতিক ডেলিভারি" else "International")
     )
 
     Column(modifier = Modifier.fillMaxSize().background(DhakaTokens.BgSurface)) {
@@ -416,13 +438,10 @@ fun CheckoutDeliveryScreen(
                 if (isBn) "ডেলিভারি অপশন বেছে নিন" else "Choose Delivery Option",
                 style = DhakaTokens.Heading1
             )
-            Text(
-                "ডেলিভারি সময়: ঢাকার ভেতরে ২–৩ দিন, ঢাকার বাইরে ২–৪ দিন, আন্তর্জাতিক ৭ দিন।",
-                style = DhakaTokens.Caption
-            )
 
-            options.forEach { (id, titleEn, subtitleBn) ->
+            options.forEach { (id, title) ->
                 val selected = draft.deliveryArea == id
+                val fee = state.shopSettings.deliveryFeeFor(id)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -432,13 +451,15 @@ fun CheckoutDeliveryScreen(
                         .padding(16.dp)
                 ) {
                     Text(
-                        text = titleEn,
+                        text = title,
                         style = DhakaTokens.Heading2.copy(
                             color = if (selected) DhakaTokens.AccentRed else DhakaTokens.TextCharcoal
                         )
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(subtitleBn, style = DhakaTokens.Caption)
+                    if (fee != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(RustCore.formatPriceTk(fee), style = DhakaTokens.Price)
+                    }
                 }
             }
         }
@@ -453,7 +474,16 @@ fun CheckoutDeliveryScreen(
     }
 }
 
-/** Screen 22: Checkout — Payment (bKash / Nagad / Cash on Delivery, English + Bangla) */
+private fun formatPaymentLabel(raw: String): String = when (raw.trim().lowercase()) {
+    "bkash" -> "bKash"
+    "nagad" -> "Nagad"
+    "cod" -> "Cash on Delivery"
+    "sslcommerz" -> "SSLCommerz"
+    "rocket" -> "Rocket"
+    else -> raw.trim().replaceFirstChar { it.uppercase() }
+}
+
+/** Screen 22: Checkout — Payment (driven dynamically by Firestore settings/shop) */
 @Composable
 fun CheckoutPaymentScreen(
     state: AppUiState,
@@ -463,11 +493,7 @@ fun CheckoutPaymentScreen(
 ) {
     val draft = state.checkoutDraft
     val isBn = state.language == AppLanguage.BN
-    val methods = listOf(
-        Triple("bkash", "bKash", "বিকাশ পেমেন্ট (দোকানের সাথে নিশ্চিত করতে হবে)"),
-        Triple("nagad", "Nagad", "নগদ পেমেন্ট (দোকানের সাথে নিশ্চিত করতে হবে)"),
-        Triple("cod", "Cash on Delivery", "পণ্য হাতে পেয়ে টাকা পরিশোধ (ক্যাশ অন ডেলিভারি)")
-    )
+    val methods = state.shopSettings.paymentMethods
 
     Column(modifier = Modifier.fillMaxSize().background(DhakaTokens.BgSurface)) {
         NeuTopBar(
@@ -484,44 +510,44 @@ fun CheckoutPaymentScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                if (isBn) "পেমেন্ট পদ্ধতি নির্বাচন করুন" else "Payment Method",
-                style = DhakaTokens.Heading1
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .neuSmall(16.dp)
-                    .padding(10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                AssetOrUrlImage(
-                    model = "file:///android_asset/brand/payment-logos.png",
-                    contentDescription = "Payment Methods",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.height(28.dp).fillMaxWidth()
+            if (methods.isNotEmpty()) {
+                Text(
+                    if (isBn) "পেমেন্ট পদ্ধতি নির্বাচন করুন" else "Payment Method",
+                    style = DhakaTokens.Heading1
                 )
-            }
 
-            methods.forEach { (id, title, subtitle) ->
-                val selected = draft.paymentMethod == id
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (selected) Modifier.neuPressed(20.dp) else Modifier.neuRaised(20.dp))
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable { onUpdateDraft { it.copy(paymentMethod = id) } }
-                        .padding(16.dp)
+                        .neuSmall(16.dp)
+                        .padding(10.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = title,
-                        style = DhakaTokens.Heading2.copy(
-                            color = if (selected) DhakaTokens.AccentRed else DhakaTokens.TextCharcoal
-                        )
+                    AssetOrUrlImage(
+                        model = "file:///android_asset/brand/payment-logos.png",
+                        contentDescription = "Payment Methods",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.height(28.dp).fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(subtitle, style = DhakaTokens.Caption)
+                }
+
+                methods.forEach { method ->
+                    val selected = draft.paymentMethod.equals(method, ignoreCase = true)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (selected) Modifier.neuPressed(20.dp) else Modifier.neuRaised(20.dp))
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable { onUpdateDraft { it.copy(paymentMethod = method) } }
+                            .padding(16.dp)
+                    ) {
+                        Text(
+                            text = formatPaymentLabel(method),
+                            style = DhakaTokens.Heading2.copy(
+                                color = if (selected) DhakaTokens.AccentRed else DhakaTokens.TextCharcoal
+                            )
+                        )
+                    }
                 }
             }
 
@@ -537,9 +563,14 @@ fun CheckoutPaymentScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SummaryLine("Items (${state.cartCount})", RustCore.formatPriceTk(state.cartSubtotalTk))
-                SummaryLine("Delivery charge", "To confirm with shop")
+                if (draft.discountTk > 0L) {
+                    SummaryLine("Discount (${draft.promoCode})", "-${RustCore.formatPriceTk(draft.discountTk)}")
+                }
+                state.selectedDeliveryFeeTk?.let { fee ->
+                    SummaryLine("Delivery charge", RustCore.formatPriceTk(fee))
+                }
                 GoldAccentRule()
-                SummaryLine("Total Payable", RustCore.formatPriceTk(state.cartSubtotalTk), highlight = true)
+                SummaryLine("Total Payable", RustCore.formatPriceTk(state.payableTotalTk), highlight = true)
             }
         }
 
@@ -615,7 +646,9 @@ fun OrderSuccessScreen(
                     Text("Order number copied", fontSize = 12.sp, color = DhakaTokens.SuccessGreen)
                 }
                 Spacer(modifier = Modifier.height(12.dp))
-                Text("Expected delivery: ${order.expectedDelivery}", style = DhakaTokens.Body)
+                if (order.expectedDelivery.isNotBlank()) {
+                    Text("Tracking: ${order.expectedDelivery}", style = DhakaTokens.Body)
+                }
                 Text("Total: ${RustCore.formatPriceTk(order.totalTk)}", style = DhakaTokens.Price)
             }
 
@@ -680,10 +713,10 @@ fun OrderListScreen(
                         ) {
                             Text(order.id, style = DhakaTokens.Heading2)
                             NeuBadge(
-                                text = order.status,
-                                color = when (order.status) {
-                                    "Delivered" -> DhakaTokens.SuccessGreen
-                                    "Returned" -> DhakaTokens.AlertRed
+                                text = order.status.replaceFirstChar { it.uppercase() },
+                                color = when (order.status.lowercase()) {
+                                    "delivered" -> DhakaTokens.SuccessGreen
+                                    "returned" -> DhakaTokens.AlertRed
                                     else -> DhakaTokens.AccentRed
                                 }
                             )
@@ -699,19 +732,27 @@ fun OrderListScreen(
     }
 }
 
-/** Screen 25: Order Tracking */
+/** Screen 25: Order Tracking (live Firestore status: placed -> confirmed -> shipped -> delivered) */
 @Composable
 fun OrderTrackingScreen(
     orderId: String,
     orders: List<Order>,
+    shopSettings: ShopSettings = ShopSettings(),
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val order = orders.firstOrNull { it.id == orderId }
-    val steps = listOf("Ordered", "Packed", "Shipped", "Out for delivery", "Delivered")
-    val activeIdx = when (order?.status) {
-        "Delivered" -> 4
-        "Shipped" -> 2
+    val steps = listOf(
+        "placed" to "Placed",
+        "confirmed" to "Confirmed",
+        "shipped" to "Shipped",
+        "delivered" to "Delivered"
+    )
+    val statusLower = order?.status?.lowercase().orEmpty()
+    val activeIdx = when (statusLower) {
+        "delivered" -> 3
+        "shipped" -> 2
+        "confirmed" -> 1
         else -> 0
     }
 
@@ -741,8 +782,25 @@ fun OrderTrackingScreen(
                 modifier = Modifier.fillMaxWidth().neuRaised(20.dp).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("Order ${order.id}", style = DhakaTokens.Heading1)
-                Text("Expected: ${order.expectedDelivery}", style = DhakaTokens.Body)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Order ${order.id}", style = DhakaTokens.Heading1)
+                    NeuBadge(
+                        text = order.status.replaceFirstChar { it.uppercase() },
+                        color = when (statusLower) {
+                            "delivered" -> DhakaTokens.SuccessGreen
+                            "returned" -> DhakaTokens.AlertRed
+                            else -> DhakaTokens.AccentRed
+                        }
+                    )
+                }
+                val trackingInfo = shopSettings.orderTrackingMethod.ifBlank { order.expectedDelivery }
+                if (trackingInfo.isNotBlank()) {
+                    Text("Tracking: $trackingInfo", style = DhakaTokens.Body)
+                }
                 Text("Address: ${order.address}, ${order.city}", style = DhakaTokens.Caption)
             }
 
@@ -750,31 +808,38 @@ fun OrderTrackingScreen(
                 modifier = Modifier.fillMaxWidth().neuRaised(20.dp).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text("Tracking Timeline", style = DhakaTokens.Heading2)
-                steps.forEachIndexed { idx, label ->
-                    val done = idx <= activeIdx
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(if (done) DhakaTokens.SuccessGreen else DhakaTokens.ShadowDark),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (done) {
-                                Text("✓", color = DhakaTokens.ShadowLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("Live Order Status", style = DhakaTokens.Heading2)
+                if (statusLower == "returned") {
+                    Text(
+                        "Return / Exchange requested for this order.",
+                        style = DhakaTokens.Body.copy(color = DhakaTokens.AlertRed, fontWeight = FontWeight.SemiBold)
+                    )
+                } else {
+                    steps.forEachIndexed { idx, (_, label) ->
+                        val done = idx <= activeIdx
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(if (done) DhakaTokens.SuccessGreen else DhakaTokens.ShadowDark),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (done) {
+                                    Text("✓", color = DhakaTokens.ShadowLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                label,
-                                style = DhakaTokens.Body.copy(
-                                    fontWeight = if (done) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (done) DhakaTokens.TextCharcoal else DhakaTokens.TextMuted
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    label,
+                                    style = DhakaTokens.Body.copy(
+                                        fontWeight = if (done) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (done) DhakaTokens.TextCharcoal else DhakaTokens.TextMuted
+                                    )
                                 )
-                            )
-                            if (idx == 0) Text(order.createdAt, style = DhakaTokens.Caption)
+                                if (idx == 0) Text(order.createdAt, style = DhakaTokens.Caption)
+                            }
                         }
                     }
                 }
@@ -804,6 +869,7 @@ fun OrderDetailScreen(
     onReturnExchange: (String) -> Unit
 ) {
     val order = orders.firstOrNull { it.id == orderId }
+    val clipboard = LocalClipboardManager.current
     var invoiceSaved by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().background(DhakaTokens.BgSurface)) {
@@ -831,11 +897,13 @@ fun OrderDetailScreen(
             Column(modifier = Modifier.fillMaxWidth().neuRaised(20.dp).padding(16.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(order.id, style = DhakaTokens.Heading1)
-                    NeuBadge(order.status)
+                    NeuBadge(order.status.replaceFirstChar { it.uppercase() })
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text("Placed: ${order.createdAt}", style = DhakaTokens.Caption)
-                Text("Payment: ${order.paymentMethod.uppercase()}", style = DhakaTokens.Caption)
+                if (order.paymentMethod.isNotBlank()) {
+                    Text("Payment: ${formatPaymentLabel(order.paymentMethod)}", style = DhakaTokens.Caption)
+                }
                 Text("Deliver to: ${order.customerName} (${order.phone})", style = DhakaTokens.Body)
                 Text("${order.address}, ${order.city}", style = DhakaTokens.Caption)
             }
@@ -857,6 +925,12 @@ fun OrderDetailScreen(
                         Text(RustCore.formatPriceTk(item.unitPriceTk * item.quantity), style = DhakaTokens.Price)
                     }
                 }
+                if (order.discountTk > 0L) {
+                    SummaryLine("Discount", "-${RustCore.formatPriceTk(order.discountTk)}")
+                }
+                if (order.deliveryTk > 0L) {
+                    SummaryLine("Delivery", RustCore.formatPriceTk(order.deliveryTk))
+                }
                 GoldAccentRule()
                 SummaryLine("Total", RustCore.formatPriceTk(order.totalTk), highlight = true)
             }
@@ -877,8 +951,20 @@ fun OrderDetailScreen(
                 modifier = Modifier.fillMaxWidth()
             )
             NeuGhostButton(
-                text = if (invoiceSaved) "Invoice summary copied" else "Download / View Invoice",
-                onClick = { invoiceSaved = true },
+                text = if (invoiceSaved) "Invoice summary copied" else "Copy Invoice Summary",
+                onClick = {
+                    val summary = buildString {
+                        appendLine("Dhaka Mart Invoice — ${order.id}")
+                        appendLine("Date: ${order.createdAt}")
+                        appendLine("Customer: ${order.customerName} (${order.phone})")
+                        order.items.forEach {
+                            appendLine("- ${it.product.name} x${it.quantity}: ${RustCore.formatPriceTk(it.unitPriceTk * it.quantity)}")
+                        }
+                        appendLine("Total: ${RustCore.formatPriceTk(order.totalTk)}")
+                    }
+                    clipboard.setText(AnnotatedString(summary))
+                    invoiceSaved = true
+                },
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
         }
@@ -890,6 +976,7 @@ fun OrderDetailScreen(
 fun ReturnExchangeScreen(
     orderId: String,
     orders: List<Order>,
+    shopSettings: ShopSettings = ShopSettings(),
     onBack: () -> Unit,
     onSubmit: (orderId: String, productName: String, reason: String) -> ReturnRequest
 ) {
@@ -953,13 +1040,15 @@ fun ReturnExchangeScreen(
                 )
             }
 
-            Column(modifier = Modifier.fillMaxWidth().neuRaised(18.dp).padding(14.dp)) {
-                Text("Return Policy Summary", style = DhakaTokens.Heading2)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "Keep original tag & packaging intact. Return window and return delivery fee are confirmed with Dhaka Mart support (01958-344155).",
-                    style = DhakaTokens.Caption
-                )
+            if (shopSettings.returnExchangeWindow.isNotBlank()) {
+                Column(modifier = Modifier.fillMaxWidth().neuRaised(18.dp).padding(14.dp)) {
+                    Text("Return / Exchange Window", style = DhakaTokens.Heading2)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        shopSettings.returnExchangeWindow,
+                        style = DhakaTokens.Caption
+                    )
+                }
             }
 
             NeuPrimaryButton(

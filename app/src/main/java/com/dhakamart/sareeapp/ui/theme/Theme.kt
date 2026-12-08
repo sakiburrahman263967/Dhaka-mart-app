@@ -6,10 +6,8 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.ClipOp
@@ -141,100 +139,100 @@ fun DhakaMartTheme(content: @Composable () -> Unit) {
 }
 
 /**
- * Neu / Raised, Neu / Small, Neu / Large — two soft shadows, NO border, same #FBEDEA fill.
+ * Neu / Raised, Neu / Small, Neu / Large — cached Paint via drawWithCache so LazyLists scroll at 60fps.
  */
 fun Modifier.neuRaised(
     cornerRadius: Dp = DhakaTokens.RadiusCard,
-    offset: Dp = 6.dp,
-    blur: Dp = 12.dp,
+    offset: Dp = 5.dp,
+    blur: Dp = 10.dp,
     surfaceColor: Color = DhakaTokens.BgSurface
-): Modifier = this.drawBehind {
+): Modifier = this.drawWithCache {
     val radiusPx = cornerRadius.toPx()
     val offsetPx = offset.toPx()
     val blurPx = blur.toPx()
+    val surfaceArgb = surfaceColor.toArgb()
 
-    drawIntoCanvas { canvas ->
-        val lightPaint = Paint().apply {
-            asFrameworkPaint().apply {
-                isAntiAlias = true
-                color = surfaceColor.toArgb()
-                setShadowLayer(blurPx, -offsetPx, -offsetPx, DhakaTokens.ShadowLight.toArgb())
-            }
+    val lightPaint = Paint().apply {
+        asFrameworkPaint().apply {
+            isAntiAlias = true
+            color = surfaceArgb
+            setShadowLayer(blurPx, -offsetPx, -offsetPx, DhakaTokens.ShadowLight.toArgb())
         }
-        val darkPaint = Paint().apply {
-            asFrameworkPaint().apply {
-                isAntiAlias = true
-                color = surfaceColor.toArgb()
-                setShadowLayer(blurPx, offsetPx, offsetPx, DhakaTokens.ShadowDark.toArgb())
-            }
-        }
-        canvas.drawRoundRect(0f, 0f, size.width, size.height, radiusPx, radiusPx, darkPaint)
-        canvas.drawRoundRect(0f, 0f, size.width, size.height, radiusPx, radiusPx, lightPaint)
     }
-    drawRoundRect(
-        color = surfaceColor,
-        cornerRadius = CornerRadius(radiusPx, radiusPx)
-    )
+    val darkPaint = Paint().apply {
+        asFrameworkPaint().apply {
+            isAntiAlias = true
+            color = surfaceArgb
+            setShadowLayer(blurPx, offsetPx, offsetPx, DhakaTokens.ShadowDark.toArgb())
+        }
+    }
+    val corner = CornerRadius(radiusPx, radiusPx)
+
+    onDrawBehind {
+        drawIntoCanvas { canvas ->
+            canvas.drawRoundRect(0f, 0f, size.width, size.height, radiusPx, radiusPx, darkPaint)
+            canvas.drawRoundRect(0f, 0f, size.width, size.height, radiusPx, radiusPx, lightPaint)
+        }
+        drawRoundRect(color = surfaceColor, cornerRadius = corner)
+    }
 }
 
 fun Modifier.neuSmall(cornerRadius: Dp = 16.dp): Modifier =
-    neuRaised(cornerRadius = cornerRadius, offset = 3.dp, blur = 6.dp)
+    neuRaised(cornerRadius = cornerRadius, offset = 3.dp, blur = 5.dp)
 
 fun Modifier.neuLarge(cornerRadius: Dp = 24.dp): Modifier =
-    neuRaised(cornerRadius = cornerRadius, offset = 8.dp, blur = 16.dp)
+    neuRaised(cornerRadius = cornerRadius, offset = 6.dp, blur = 12.dp)
 
 /**
- * Neu / Pressed (inset) — pushed-in effect for active bottom nav pill, selected chips, search bar.
+ * Neu / Pressed (inset) — cached via drawWithCache.
  */
 fun Modifier.neuPressed(
     cornerRadius: Dp = DhakaTokens.RadiusPill,
     offset: Dp = 4.dp,
-    blur: Dp = 8.dp,
+    blur: Dp = 7.dp,
     surfaceColor: Color = DhakaTokens.BgSurface
-): Modifier = this.drawWithContent {
+): Modifier = this.drawWithCache {
     val radiusPx = cornerRadius.toPx()
     val offsetPx = offset.toPx()
     val blurPx = blur.toPx()
-
-    drawRoundRect(
-        color = surfaceColor,
-        cornerRadius = CornerRadius(radiusPx, radiusPx)
-    )
-
-    drawContent()
-
+    val pad = blurPx * 0.65f
+    val corner = CornerRadius(radiusPx, radiusPx)
     val clip = Path().apply {
-        addRoundRect(RoundRect(Rect(0f, 0f, size.width, size.height), CornerRadius(radiusPx, radiusPx)))
+        addRoundRect(RoundRect(Rect(0f, 0f, size.width, size.height), corner))
     }
-    clipPath(clip, clipOp = ClipOp.Intersect) {
-        drawIntoCanvas { canvas ->
-            val darkInset = Paint().apply {
-                asFrameworkPaint().apply {
-                    isAntiAlias = true
-                    color = android.graphics.Color.TRANSPARENT
-                    style = android.graphics.Paint.Style.STROKE
-                    strokeWidth = blurPx * 1.5f
-                    setShadowLayer(blurPx, offsetPx, offsetPx, DhakaTokens.ShadowDark.toArgb())
-                }
+    val darkInset = Paint().apply {
+        asFrameworkPaint().apply {
+            isAntiAlias = true
+            color = android.graphics.Color.TRANSPARENT
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = blurPx * 1.5f
+            setShadowLayer(blurPx, offsetPx, offsetPx, DhakaTokens.ShadowDark.toArgb())
+        }
+    }
+    val lightInset = Paint().apply {
+        asFrameworkPaint().apply {
+            isAntiAlias = true
+            color = android.graphics.Color.TRANSPARENT
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = blurPx * 1.5f
+            setShadowLayer(blurPx, -offsetPx, -offsetPx, DhakaTokens.ShadowLight.toArgb())
+        }
+    }
+
+    onDrawWithContent {
+        drawRoundRect(color = surfaceColor, cornerRadius = corner)
+        drawContent()
+        clipPath(clip, clipOp = ClipOp.Intersect) {
+            drawIntoCanvas { canvas ->
+                canvas.drawRoundRect(
+                    -pad, -pad, size.width + pad, size.height + pad,
+                    radiusPx + pad, radiusPx + pad, darkInset
+                )
+                canvas.drawRoundRect(
+                    -pad, -pad, size.width + pad, size.height + pad,
+                    radiusPx + pad, radiusPx + pad, lightInset
+                )
             }
-            val lightInset = Paint().apply {
-                asFrameworkPaint().apply {
-                    isAntiAlias = true
-                    color = android.graphics.Color.TRANSPARENT
-                    style = android.graphics.Paint.Style.STROKE
-                    strokeWidth = blurPx * 1.5f
-                    setShadowLayer(blurPx, -offsetPx, -offsetPx, DhakaTokens.ShadowLight.toArgb())
-                }
-            }
-            val pad = blurPx * 0.65f
-            canvas.drawRoundRect(
-                -pad, -pad, size.width + pad, size.height + pad,
-                radiusPx + pad, radiusPx + pad, darkInset
-            )
-            canvas.drawRoundRect(
-                -pad, -pad, size.width + pad, size.height + pad,
-                radiusPx + pad, radiusPx + pad, lightInset
-            )
         }
     }
 }

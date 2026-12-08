@@ -2,6 +2,7 @@ package com.dhakamart.sareeapp.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -36,15 +37,24 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.dhakamart.sareeapp.BuildConfig
 import com.dhakamart.sareeapp.core.RustCore
 import com.dhakamart.sareeapp.model.Address
 import com.dhakamart.sareeapp.model.AppLanguage
 import com.dhakamart.sareeapp.model.Outlet
 import com.dhakamart.sareeapp.model.Product
+import com.dhakamart.sareeapp.model.ShopSettings
 import com.dhakamart.sareeapp.ui.components.*
 import com.dhakamart.sareeapp.ui.state.AppUiState
 import com.dhakamart.sareeapp.ui.theme.*
+import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.MapView
+import com.google.android.gms.maps.MapsApiSettings
+import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.MarkerOptions
 
 /** Screen 28: Wishlist */
 @Composable
@@ -367,6 +377,7 @@ fun ProfileAddressesScreen(
 @Composable
 fun OutletsListScreen(
     outlets: List<Outlet>,
+    shopSettings: ShopSettings = ShopSettings(),
     onBack: () -> Unit,
     onOpenOutlet: (Outlet) -> Unit
 ) {
@@ -380,19 +391,30 @@ fun OutletsListScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             items(outlets, key = { it.id }) { outlet ->
+                val displayHours = shopSettings.outletHours.ifBlank { outlet.hours }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .neuRaised(20.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .clickable { onOpenOutlet(outlet) }
-                        .padding(16.dp),
+                        .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    AssetOrUrlImage(
+                        model = outlet.assetImageModel,
+                        contentDescription = outlet.name,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(145.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    )
                     Text(outlet.name, style = DhakaTokens.Heading1)
                     Text(outlet.address, style = DhakaTokens.Body)
                     Text("Phone: ${outlet.phone}", style = DhakaTokens.Caption)
-                    Text("Hours: ${outlet.hours}", style = DhakaTokens.Caption)
+                    if (displayHours.isNotBlank()) {
+                        Text("Hours: $displayHours", style = DhakaTokens.Caption)
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -424,11 +446,12 @@ fun OutletsListScreen(
     }
 }
 
-/** Screen 31b: Outlet Detail */
+/** Screen 31b: Outlet Detail (with Google Maps SDK MapView when MAPS_API_KEY is configured) */
 @Composable
 fun OutletDetailScreen(
     outletId: String,
     outlets: List<Outlet>,
+    shopSettings: ShopSettings = ShopSettings(),
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -442,6 +465,8 @@ fun OutletDetailScreen(
             return
         }
 
+        val displayHours = shopSettings.outletHours.ifBlank { outlet.hours }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -449,16 +474,43 @@ fun OutletDetailScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            AssetOrUrlImage(
+                model = outlet.assetImageModel,
+                contentDescription = outlet.name,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(190.dp)
+                    .clip(RoundedCornerShape(20.dp))
+            )
             Column(modifier = Modifier.fillMaxWidth().neuLarge(24.dp).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(outlet.name, style = DhakaTokens.DisplayHero)
                 Text(outlet.address, style = DhakaTokens.Body)
                 Text("Phone: ${outlet.phone}", style = DhakaTokens.Body.copy(fontWeight = FontWeight.SemiBold, color = DhakaTokens.AccentRed))
-                Text("Opening hours: ${outlet.hours}", style = DhakaTokens.Caption)
+                if (displayHours.isNotBlank()) {
+                    Text("Opening hours: $displayHours", style = DhakaTokens.Caption)
+                }
+            }
+
+            if (BuildConfig.MAPS_API_KEY.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .neuRaised(20.dp)
+                        .padding(8.dp)
+                ) {
+                    OutletMapView(
+                        outlet = outlet,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(210.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                    )
+                }
             }
 
             if (outlet.collections.isNotEmpty()) {
                 Column(modifier = Modifier.fillMaxWidth().neuRaised(20.dp).padding(16.dp)) {
-                    Text("Collections Available (To confirm)", style = DhakaTokens.Heading2)
+                    Text("Collections Available", style = DhakaTokens.Heading2)
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(outlet.collections.joinToString(" • "), style = DhakaTokens.Body)
                 }
@@ -488,21 +540,108 @@ fun OutletDetailScreen(
     }
 }
 
-/** Screen 32a: Help / FAQ (English + বাংলা for trust) */
+@Suppress("DEPRECATION")
+@Composable
+private fun OutletMapView(outlet: Outlet, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    var created by remember(outlet.id) { mutableStateOf(false) }
+    val mapView = remember(outlet.id) {
+        MapsApiSettings.addInternalUsageAttributionId(context, "gmp_mcp_codeassist_v1_aistudio")
+        MapView(context)
+    }
+
+    DisposableEffect(lifecycleOwner, mapView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_CREATE -> if (!created) {
+                    mapView.onCreate(Bundle())
+                    created = true
+                }
+                Lifecycle.Event.ON_START -> mapView.onStart()
+                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_STOP -> mapView.onStop()
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (created) {
+                mapView.onPause()
+                mapView.onStop()
+                mapView.onDestroy()
+            }
+        }
+    }
+
+    AndroidView(
+        factory = {
+            if (!created) {
+                mapView.onCreate(Bundle())
+                created = true
+            }
+            mapView.apply {
+                getMapAsync { googleMap ->
+                    val pos = LatLng(outlet.lat, outlet.lng)
+                    googleMap.clear()
+                    googleMap.addMarker(
+                        MarkerOptions()
+                            .position(pos)
+                            .title(outlet.name)
+                            .snippet(outlet.address)
+                    )
+                    googleMap.moveCamera(CameraUpdateFactory.newLatLngZoom(pos, 15f))
+                }
+            }
+        },
+        modifier = modifier
+    )
+}
+
+/** Screen 32a: Help / FAQ (driven dynamically by Firestore settings/shop + outlets) */
 @Composable
 fun HelpFaqScreen(
     language: AppLanguage,
+    shopSettings: ShopSettings = ShopSettings(),
+    outlets: List<Outlet> = emptyList(),
     onBack: () -> Unit,
     onOpenContact: () -> Unit
 ) {
     val context = LocalContext.current
     val isBn = language == AppLanguage.BN
-    val faqs = listOf(
-        "Delivery Times / ডেলিভারি সময়" to "Inside Dhaka: 2–3 days. Outside Dhaka: 2–4 days. International: 7 days.\nঢাকার ভেতরে ২–৩ দিন, ঢাকার বাইরে ২–৪ দিন, আন্তর্জাতিক ৭ দিন।",
-        "Payment Methods / পেমেন্ট পদ্ধতি" to "bKash, Nagad, and Cash on Delivery (to confirm with Dhaka Mart).\nবিকাশ, নগদ ও ক্যাশ অন ডেলিভারি।",
-        "Return & Exchange / রিটার্ন ও এক্সচেঞ্জ" to "Submit a request from Order Details. Return window & delivery charge are confirmed with the shop hotline.\nঅর্ডার ডিটেইলস থেকে রিটার্ন রিকোয়েস্ট পাঠান।",
-        "Outlets / শোরুম ঠিকানা" to "Dhanmondi (01794561702), Mirpur 1 (01958344155), Uttara (01980505556)."
-    )
+    val faqs = remember(shopSettings, outlets) {
+        buildList {
+            val deliveryLines = listOfNotNull(
+                shopSettings.deliveryChargeInsideDhaka?.let { "Inside Dhaka: ${RustCore.formatPriceTk(it)}" },
+                shopSettings.deliveryChargeOutsideDhaka?.let { "Outside Dhaka: ${RustCore.formatPriceTk(it)}" },
+                shopSettings.deliveryChargeInternational?.let { "International: ${RustCore.formatPriceTk(it)}" }
+            )
+            if (deliveryLines.isNotEmpty()) {
+                add("Delivery Charges" to deliveryLines.joinToString("\n"))
+            }
+            if (shopSettings.paymentMethods.isNotEmpty()) {
+                add("Payment Methods" to shopSettings.paymentMethods.joinToString(", "))
+            }
+            if (shopSettings.returnExchangeWindow.isNotBlank()) {
+                add("Return & Exchange" to shopSettings.returnExchangeWindow)
+            }
+            if (shopSettings.outletHours.isNotBlank()) {
+                add("Outlet Hours" to shopSettings.outletHours)
+            }
+            if (shopSettings.orderTrackingMethod.isNotBlank()) {
+                add("Order Tracking" to shopSettings.orderTrackingMethod)
+            }
+            if (outlets.isNotEmpty()) {
+                add(
+                    "Showrooms / Outlets" to outlets.joinToString("\n") {
+                        "${it.name}: ${it.address} (${it.phone})"
+                    }
+                )
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(DhakaTokens.BgSurface)) {
         NeuTopBar(title = if (isBn) "সাহায্য ও প্রশ্ন" else "Help & FAQ", showBack = true, onBack = onBack)

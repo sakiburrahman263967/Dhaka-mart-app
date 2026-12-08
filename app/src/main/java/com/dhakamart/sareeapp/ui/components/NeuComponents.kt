@@ -49,12 +49,15 @@ fun AssetOrUrlImage(
     contentScale: ContentScale = ContentScale.Crop
 ) {
     val context = LocalContext.current
-    AsyncImage(
-        model = ImageRequest.Builder(context)
+    val req = remember(model, context) {
+        ImageRequest.Builder(context)
             .data(model)
-            .crossfade(true)
+            .crossfade(false)
             .error(android.R.drawable.ic_menu_gallery)
-            .build(),
+            .build()
+    }
+    AsyncImage(
+        model = req,
         contentDescription = contentDescription,
         contentScale = contentScale,
         modifier = modifier
@@ -70,7 +73,6 @@ fun NeuPrimaryButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed && enabled) 0.985f else 1f, label = "btnScale")
 
     Box(
         modifier = modifier
@@ -183,16 +185,19 @@ fun NeuIconButton(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset(x = 2.dp, y = (-2).dp)
-                    .size(18.dp)
-                    .neuSmall(9.dp),
+                    .offset(x = 4.dp, y = (-4).dp)
+                    .defaultMinSize(minWidth = 19.dp, minHeight = 19.dp)
+                    .clip(CircleShape)
+                    .background(DhakaTokens.AccentRed)
+                    .padding(horizontal = 4.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (badgeCount > 99) "99" else badgeCount.toString(),
+                    text = if (badgeCount > 99) "99+" else badgeCount.toString(),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
-                    color = DhakaTokens.AccentRed
+                    color = DhakaTokens.ShadowLight,
+                    lineHeight = 12.sp
                 )
             }
         }
@@ -329,7 +334,6 @@ fun NeuProductCard(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Badge top-left
             if (!product.isInStock) {
                 NeuBadge(
                     text = "Out of Stock",
@@ -349,7 +353,6 @@ fun NeuProductCard(
                 )
             }
 
-            // Heart top-right
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -457,7 +460,7 @@ fun NeuTopBar(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onSearchClick != null) {
                 NeuIconButton(icon = Icons.Outlined.Search, contentDescription = "Search", onClick = onSearchClick)
             }
@@ -487,6 +490,7 @@ enum class MainTab(val route: String, val label: String, val icon: ImageVector, 
 @Composable
 fun NeuBottomNavBar(
     currentRoute: String,
+    wishlistCount: Int = 0,
     onSelect: (MainTab) -> Unit
 ) {
     Row(
@@ -501,29 +505,69 @@ fun NeuBottomNavBar(
     ) {
         MainTab.entries.forEach { tab ->
             val selected = currentRoute == tab.route
-            Column(
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .then(if (selected) Modifier.neuPressed(18.dp) else Modifier)
+                    .then(
+                        if (selected) Modifier
+                            .neuPressed(18.dp)
+                            .background(DhakaTokens.AccentRed.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+                        else Modifier
+                    )
                     .clip(RoundedCornerShape(18.dp))
                     .clickable { onSelect(tab) }
                     .padding(vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = if (selected) tab.activeIcon else tab.icon,
-                    contentDescription = tab.label,
-                    tint = if (selected) DhakaTokens.AccentRed else DhakaTokens.TextMuted,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = tab.label,
-                    fontSize = 12.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    color = if (selected) DhakaTokens.AccentRed else DhakaTokens.TextMuted,
-                    maxLines = 1
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        Icon(
+                            imageVector = if (selected) tab.activeIcon else tab.icon,
+                            contentDescription = tab.label,
+                            tint = if (selected) DhakaTokens.AccentRed else DhakaTokens.TextMuted,
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp)
+                                .size(22.dp)
+                        )
+                        if (tab == MainTab.WISHLIST && wishlistCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = 2.dp, y = (-4).dp)
+                                    .defaultMinSize(minWidth = 17.dp, minHeight = 17.dp)
+                                    .clip(CircleShape)
+                                    .background(DhakaTokens.AccentRed)
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (wishlistCount > 99) "99+" else wishlistCount.toString(),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DhakaTokens.ShadowLight,
+                                    lineHeight = 12.sp
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = tab.label,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (selected) DhakaTokens.AccentRed else DhakaTokens.TextMuted,
+                        maxLines = 1
+                    )
+                    if (selected) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(18.dp)
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(DhakaTokens.AccentRed)
+                        )
+                    }
+                }
             }
         }
     }

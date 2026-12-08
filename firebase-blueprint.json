@@ -1,0 +1,189 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Verified Dhaka Mart product document synced from data/products.json",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 240 },
+        "slug": { "type": "string", "maxLength": 200, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "url": { "type": "string", "maxLength": 500 },
+        "price_tk": { "type": "number" },
+        "sku": { "type": "string", "maxLength": 80 },
+        "product_id": { "type": "number" },
+        "tags": { "type": "string", "maxLength": 500 },
+        "barcode": { "type": "string", "maxLength": 80 },
+        "colour": { "type": "string", "maxLength": 120 },
+        "fabric": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 120 },
+        "category_slug": { "type": "string", "maxLength": 120 },
+        "stock": { "type": "string", "enum": ["in_stock", "out_of_stock"] },
+        "image": { "type": "string", "maxLength": 500 },
+        "images": { "type": "array" },
+        "description": { "type": "string", "maxLength": 4000 },
+        "verified": { "type": "boolean" }
+      },
+      "required": ["name", "slug"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Storefront saree & dress category document",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "slug": { "type": "string", "maxLength": 120 },
+        "product_count": { "type": "number" }
+      },
+      "required": ["name", "slug", "product_count"]
+    },
+    "Outlet": {
+      "title": "Outlet",
+      "description": "Physical Dhaka Mart showroom outlet",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "name": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 300 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "hours": { "type": "string", "maxLength": 120 },
+        "image": { "type": "string", "maxLength": 500 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "collections": { "type": "array" }
+      },
+      "required": ["id", "name", "address", "phone"]
+    },
+    "ShopSettings": {
+      "title": "ShopSettings",
+      "description": "Dynamic shop configuration edited in Firebase Console; empty fields are hidden in UI",
+      "type": "object",
+      "properties": {
+        "delivery_charge_inside_dhaka": { "type": "number" },
+        "delivery_charge_outside_dhaka": { "type": "number" },
+        "delivery_charge_international": { "type": "number" },
+        "payment_methods": { "type": "array" },
+        "return_exchange_window": { "type": "string", "maxLength": 400 },
+        "coupons": { "type": "array" },
+        "outlet_hours": { "type": "string", "maxLength": 200 },
+        "minimum_order_value_tk": { "type": "number" },
+        "order_tracking_method": { "type": "string", "maxLength": 300 }
+      }
+    },
+    "UserProfileDoc": {
+      "title": "UserProfileDoc",
+      "description": "Authenticated user profile and saved addresses isolated by Firebase Auth UID",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "addresses": { "type": "array" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["uid"]
+    },
+    "UserCartDoc": {
+      "title": "UserCartDoc",
+      "description": "Per-user synced shopping cart document keyed by Firebase Auth UID",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "items": { "type": "array" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["ownerUid", "items"]
+    },
+    "UserWishlistDoc": {
+      "title": "UserWishlistDoc",
+      "description": "Per-user synced wishlist document keyed by Firebase Auth UID",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "items": { "type": "array" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["ownerUid", "items"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Per-user order with live status updates from placed to confirmed, shipped, delivered",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["placed", "confirmed", "shipped", "delivered", "returned"] },
+        "createdAt": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "number" },
+        "expectedDelivery": { "type": "string", "maxLength": 160 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 400 },
+        "city": { "type": "string", "maxLength": 100 },
+        "deliveryArea": { "type": "string", "maxLength": 60 },
+        "paymentMethod": { "type": "string", "maxLength": 80 },
+        "couponCode": { "type": "string", "maxLength": 60 },
+        "subtotalTk": { "type": "number" },
+        "deliveryTk": { "type": "number" },
+        "discountTk": { "type": "number" },
+        "totalTk": { "type": "number" },
+        "items": { "type": "array" },
+        "isGuest": { "type": "boolean" }
+      },
+      "required": ["id", "userId", "status", "customerName", "phone", "address", "city", "subtotalTk", "totalTk", "items"]
+    },
+    "ReturnRequest": {
+      "title": "ReturnRequest",
+      "description": "Customer return/exchange request linked to an owned order",
+      "type": "object",
+      "properties": {
+        "requestNumber": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "orderId": { "type": "string", "maxLength": 64 },
+        "productName": { "type": "string", "maxLength": 240 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["requestNumber", "userId", "orderId", "productName", "reason"]
+    }
+  },
+  "firestore": {
+    "/products/{productSlug}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Publicly readable product catalogue (914 products); edited in Firebase Console"
+    },
+    "/categories/{categorySlug}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Publicly readable categories (28 categories); edited in Firebase Console"
+    },
+    "/outlets/{outletId}": {
+      "schema": { "$ref": "#/entities/Outlet" },
+      "description": "Publicly readable showroom outlets with real addresses and photos"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ShopSettings" },
+      "description": "Publicly readable shop configuration document (settings/shop) managed by shop owner"
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfileDoc" },
+      "description": "Owner-only user profile and saved addresses keyed by Firebase Auth UID"
+    },
+    "/carts/{uid}": {
+      "schema": { "$ref": "#/entities/UserCartDoc" },
+      "description": "Owner-only cart keyed by Firebase Auth UID"
+    },
+    "/wishlists/{uid}": {
+      "schema": { "$ref": "#/entities/UserWishlistDoc" },
+      "description": "Owner-only wishlist keyed by Firebase Auth UID"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Owner-readable orders with live status updates from Firebase Console"
+    },
+    "/returns/{requestId}": {
+      "schema": { "$ref": "#/entities/ReturnRequest" },
+      "description": "Owner-only return and exchange requests referencing verified owned orders"
+    }
+  }
+}

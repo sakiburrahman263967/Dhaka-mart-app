@@ -4,12 +4,14 @@ import com.dhakamart.sareeapp.model.Category
 import com.dhakamart.sareeapp.model.OrderValidationResult
 import com.dhakamart.sareeapp.model.Product
 import com.dhakamart.sareeapp.model.SearchResult
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 object RustCore {
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
+        encodeDefaults = true
     }
 
     private var nativeLoaded: Boolean = false
@@ -54,6 +56,15 @@ object RustCore {
         }
     }
 
+    fun initCatalogue(products: List<Product>): Int {
+        if (nativeLoaded) {
+            val encoded = json.encodeToString(products)
+            return nativeInitCatalogue(encoded)
+        }
+        fallbackCatalogue = products
+        return fallbackCatalogue.size
+    }
+
     fun getCategories(): List<Category> {
         if (nativeLoaded) {
             val raw = nativeGetCategoriesJson()
@@ -61,15 +72,31 @@ object RustCore {
         }
         val defs = listOf(
             "Saree" to "saree",
-            "Bridal" to "bridal",
-            "Party Saree" to "party-saree",
             "Kanchipuram" to "kanchipuram-saree",
-            "Katan" to "katan-saree",
-            "Jamdani" to "jamdani-saree",
+            "Soft Silk" to "soft-silk",
+            "Boutique" to "boutique-saree",
+            "Khaddi" to "khaddi-saree",
+            "Half Silk" to "half-silk",
+            "Party Saree" to "party-saree",
+            "Patola" to "patola-saree",
+            "Inspired Gadwal" to "inspired-gadwal-saree",
             "Georgette" to "georgette-saree",
+            "Velvet" to "velvet-saree",
+            "Net" to "net-saree",
             "Kashmiri Kani" to "kashmiri-kani-saree",
+            "Bridal" to "bridal",
+            "Katan" to "katan-saree",
+            "Linen" to "linen-saree",
             "Bridal Dupatta" to "bridal-dupatta",
+            "Tussar" to "tussar-saree",
+            "Cotton" to "cotton-saree",
+            "Muslin" to "muslin-saree",
+            "Jamdani" to "jamdani-saree",
+            "Tissue" to "tissue-saree",
             "Dress" to "dress",
+            "Organza" to "organza-saree",
+            "Traditional Saree" to "traditional-saree",
+            "Exclusive Saree" to "exclusive-saree-1",
             "New In" to "new-in",
             "Sale" to "sale"
         )
@@ -167,13 +194,19 @@ object RustCore {
 
     private fun matchesFallbackCat(p: Product, catSlug: String): Boolean {
         if (catSlug.isBlank() || catSlug == "all" || catSlug == "best-sellers") return true
-        if (catSlug == "saree") return p.categorySlug != "dress"
-        if (catSlug == "new-in") return p.verified
-        if (catSlug == "sale") return false
         val t = catSlug.lowercase()
         val n = p.name.lowercase()
         val c = p.category.lowercase()
-        if (p.categorySlug.lowercase() == t) return true
-        return n.contains(t.replace("-saree", "").replace("-", " ")) || c.contains(t.replace("-saree", "").replace("-", " "))
+        return when (t) {
+            "saree" -> p.categorySlug != "dress"
+            "new-in" -> p.verified
+            "sale" -> n.contains("sale") || n.contains("discount")
+            "traditional-saree" -> listOf("kanchipuram", "katan", "jamdani", "gadwal", "muslin", "tussar").any { n.contains(it) }
+            "exclusive-saree-1" -> (p.priceTk ?: 0L) >= 6000L
+            else -> {
+                val kw = t.replace("-saree", "").replace("-", " ")
+                p.categorySlug.lowercase() == t || n.contains(kw) || c.contains(kw)
+            }
+        }
     }
 }

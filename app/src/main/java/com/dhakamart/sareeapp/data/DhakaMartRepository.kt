@@ -36,28 +36,44 @@ class DhakaMartRepository(private val context: Context) {
         val CACHED_TIME = stringPreferencesKey("cache_timestamp_ms")
     }
 
-    suspend fun loadCatalogueAndSync(apiBaseUrl: String = "http://10.0.2.2:3000"): Pair<Int, Boolean> =
-        withContext(Dispatchers.IO) {
-            val bundledJson = context.assets.open("products.json").bufferedReader().use { it.readText() }
-            var count = RustCore.initCatalogue(bundledJson)
-            var syncedOnline = false
+    suspend fun loadBundledCatalogue(): Int = withContext(Dispatchers.IO) {
+        val bundledJson = context.assets.open("products.json").bufferedReader().use { it.readText() }
+        RustCore.initCatalogue(bundledJson)
+    }
 
-            // Attempt background sync with Rust Axum API if reachable
-            runCatching {
-                val url = URL("$apiBaseUrl/api/health")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 1500
-                    readTimeout = 1500
-                    requestMethod = "GET"
-                }
-                if (conn.responseCode == 200) {
-                    syncedOnline = true
-                    saveCacheTimestamp(System.currentTimeMillis())
-                }
-                conn.disconnect()
+    private val galleryCache = mutableMapOf<String, List<Any>>()
+
+    suspend fun fetchProductGallery(product: Product): List<Any> = withContext(Dispatchers.IO) {
+        val base = product.galleryModels
+        if (base.size > 1 || product.url.isBlank()) return@withContext base
+        galleryCache[product.slug]?.let { return@withContext it }
+
+        val discovered = mutableListOf<Any>().apply { addAll(base) }
+        runCatching {
+            val conn = (URL(product.url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4000
+                readTimeout = 4000
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "DhakaMart-App/1.0")
             }
-            count to syncedOnline
+            if (conn.responseCode == 200) {
+                val html = conn.inputStream.bufferedReader().use { it.readText() }
+                val regex = Regex("posadmin/images/product/large/[A-Za-z0-9_.\\-]+")
+                regex.findAll(html).forEach { m ->
+                    val full = "https://dhakamart.fashion/${m.value}"
+                    if (full !in discovered && full != product.image) {
+                        discovered.add(full)
+                    } else if (full !in discovered && product.assetImagePath == null) {
+                        discovered.add(full)
+                    }
+                }
+            }
+            conn.disconnect()
         }
+        val finalList = discovered.distinct()
+        galleryCache[product.slug] = finalList
+        finalList
+    }
 
     fun loadOutlets(): List<Outlet> {
         return runCatching {
@@ -65,9 +81,9 @@ class DhakaMartRepository(private val context: Context) {
             json.decodeFromString<List<Outlet>>(raw)
         }.getOrElse {
             listOf(
-                Outlet("dhanmondi", "Dhanmondi", "Rupayan ZR Plaza, House-46, Satmosjid Road, Dhanmondi", "01794561702"),
-                Outlet("mirpur-1", "Mirpur 1", "2/9 Bardhanbari, Dhaka-1216", "01958344155"),
-                Outlet("uttara", "Uttara", "16 Garibe Nawaz Avenue, Sector 11, Uttara", "01980505556")
+                Outlet("dhanmondi", "Dhanmondi", "Rupayan ZR Plaza, House-46, Satmosjid Road, Dhanmondi", "01794561702", image = "brand/section-bridal-heritage-1.jpg", lat = 23.7465, lng = 90.3712),
+                Outlet("mirpur-1", "Mirpur 1", "2/9 Bardhanbari, Dhaka-1216", "01958344155", image = "brand/section-kanchipuram-1.jpg", lat = 23.7956, lng = 90.3537),
+                Outlet("uttara", "Uttara", "16 Garibe Nawaz Avenue, Sector 11, Uttara", "01980505556", image = "brand/section-ethnic-haven-1.jpg", lat = 23.8759, lng = 90.3894)
             )
         }
     }
@@ -110,7 +126,7 @@ class DhakaMartRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.ONBOARDED] = "true" }
     }
 
-    private suspend fun saveCacheTimestamp(ms: Long) {
+    suspend fun saveCacheTimestamp(ms: Long) {
         context.dataStore.edit { it[Keys.CACHED_TIME] = ms.toString() }
     }
 

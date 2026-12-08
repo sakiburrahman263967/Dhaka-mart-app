@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -72,6 +73,21 @@ fun AppNavigation(vm: AppViewModel = viewModel()) {
     val backStack by nav.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
 
+    LaunchedEffect(backStack) {
+        val route = backStack?.destination?.route ?: return@LaunchedEffect
+        val args = backStack?.arguments
+        val screenLabel = when {
+            route.startsWith("product/") -> "product/${args?.getString("slug").orEmpty()}"
+            route.startsWith("category_grid/") -> "category/${args?.getString("slug").orEmpty()}"
+            route.startsWith("outlet_detail/") -> "outlet/${args?.getString("outletId").orEmpty()}"
+            route.startsWith("order_tracking/") -> "order_tracking/${args?.getString("orderId").orEmpty()}"
+            route.startsWith("order_detail/") -> "order_detail/${args?.getString("orderId").orEmpty()}"
+            route.startsWith("search_results/") -> "search_results"
+            else -> route
+        }
+        vm.trackScreenView(screenLabel)
+    }
+
     val showBottomNav = currentRoute in setOf(
         Routes.HOME, Routes.CATEGORIES, Routes.SEARCH, Routes.WISHLIST, Routes.ACCOUNT
     )
@@ -82,11 +98,26 @@ fun AppNavigation(vm: AppViewModel = viewModel()) {
             if (showBottomNav) {
                 NeuBottomNavBar(
                     currentRoute = currentRoute ?: Routes.HOME,
+                    wishlistCount = state.wishlist.size,
                     onSelect = { tab ->
-                        nav.navigate(tab.route) {
-                            popUpTo(Routes.HOME) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
+                        if (tab.route == currentRoute) return@NeuBottomNavBar
+                        if (tab == MainTab.HOME) {
+                            val popped = nav.popBackStack(Routes.HOME, inclusive = false)
+                            if (!popped) {
+                                nav.navigate(Routes.HOME) {
+                                    popUpTo(0) { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            }
+                        } else {
+                            nav.navigate(tab.route) {
+                                popUpTo(Routes.HOME) {
+                                    saveState = true
+                                    inclusive = false
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
                         }
                     }
                 )
@@ -145,6 +176,12 @@ fun AppNavigation(vm: AppViewModel = viewModel()) {
                         onLoginSuccess = { name, phone ->
                             vm.loginOrRegister(name, phone)
                             nav.popBackStack()
+                        },
+                        onGoogleIdToken = { token, onDone ->
+                            vm.signInWithGoogleToken(token) { ok, err ->
+                                onDone(ok, err)
+                                if (ok) nav.popBackStack()
+                            }
                         },
                         onContinueWithOtp = { phone ->
                             nav.navigate("otp/${Uri.encode(phone)}/login")
@@ -233,6 +270,7 @@ fun AppNavigation(vm: AppViewModel = viewModel()) {
                         categorySlug = slug,
                         categoryName = name,
                         state = state,
+                        onSearchAsync = vm::searchProductsAsync,
                         onBack = { nav.popBackStack() },
                         onOpenSearch = { nav.navigate(Routes.SEARCH) },
                         onOpenCart = { nav.navigate(Routes.CART) },
@@ -250,7 +288,10 @@ fun AppNavigation(vm: AppViewModel = viewModel()) {
                     ProductDetailScreen(
                         slug = slug,
                         state = state,
+                        onViewItem = vm::trackViewItem,
+                        onLoadGallery = vm::loadProductGallery,
                         onBack = { nav.popBackStack() },
+                        onOpenCart = { nav.navigate(Routes.CART) },
                         onOpenGallery = { p -> nav.navigate("gallery/${Uri.encode(p.slug)}") },
                         onOpenReviews = { p -> nav.navigate("reviews/${Uri.encode(p.slug)}") },
                         onToggleWishlist = { vm.toggleWishlist(it) },
@@ -258,6 +299,7 @@ fun AppNavigation(vm: AppViewModel = viewModel()) {
                         onBuyNow = { p, col, qty ->
                             vm.addToCart(p, col, qty)
                             vm.prefillCheckoutForUser()
+                            vm.trackBeginCheckout()
                             nav.navigate(Routes.CHECKOUT_ADDRESS)
                         },
                         onOpenProduct = { p -> nav.navigate("product/${Uri.encode(p.slug)}") }
@@ -269,6 +311,7 @@ fun AppNavigation(vm: AppViewModel = viewModel()) {
                 ) { entry ->
                     ImageGalleryZoomScreen(
                         slug = Uri.decode(entry.arguments?.getString("slug") ?: ""),
+                        onLoadGallery = vm::loadProductGallery,
                         onBack = { nav.popBackStack() }
                     )
                 }
@@ -286,6 +329,7 @@ fun AppNavigation(vm: AppViewModel = viewModel()) {
                 composable(Routes.SEARCH) {
                     SearchScreen(
                         state = state,
+                        onSearchAsync = vm::searchProductsAsync,
                         onSubmitSearch = { q ->
                             vm.addRecentSearch(q)
                             nav.navigate("search_results/${Uri.encode(q)}")
@@ -303,6 +347,7 @@ fun AppNavigation(vm: AppViewModel = viewModel()) {
                     SearchResultsScreen(
                         initialQuery = q,
                         state = state,
+                        onSearchAsync = vm::searchProductsAsync,
                         onBack = { nav.popBackStack() },
                         onOpenCart = { nav.navigate(Routes.CART) },
                         onOpenProduct = { p -> nav.navigate("product/${Uri.encode(p.slug)}") },
@@ -317,8 +362,10 @@ fun AppNavigation(vm: AppViewModel = viewModel()) {
                         onBack = { nav.popBackStack() },
                         onUpdateQty = { slug, col, delta -> vm.updateCartQuantity(slug, col, delta) },
                         onRemove = { slug, col -> vm.removeFromCart(slug, col) },
+                        onApplyCoupon = vm::applyCoupon,
                         onCheckout = {
                             vm.prefillCheckoutForUser()
+                            vm.trackBeginCheckout()
                             nav.navigate(Routes.CHECKOUT_ADDRESS)
                         },
                         onContinueShopping = {
@@ -387,6 +434,7 @@ fun AppNavigation(vm: AppViewModel = viewModel()) {
                     OrderTrackingScreen(
                         orderId = Uri.decode(entry.arguments?.getString("orderId") ?: ""),
                         orders = state.orders,
+                        shopSettings = state.shopSettings,
                         onBack = { nav.popBackStack() }
                     )
                 }
@@ -415,6 +463,7 @@ fun AppNavigation(vm: AppViewModel = viewModel()) {
                     ReturnExchangeScreen(
                         orderId = id,
                         orders = state.orders,
+                        shopSettings = state.shopSettings,
                         onBack = { nav.popBackStack() },
                         onSubmit = { oid, prodName, reason -> vm.submitReturnRequest(oid, prodName, reason) }
                     )
@@ -467,6 +516,7 @@ fun AppNavigation(vm: AppViewModel = viewModel()) {
                 composable(Routes.OUTLETS) {
                     OutletsListScreen(
                         outlets = state.outlets,
+                        shopSettings = state.shopSettings,
                         onBack = { nav.popBackStack() },
                         onOpenOutlet = { o -> nav.navigate("outlet_detail/${Uri.encode(o.id)}") }
                     )
@@ -478,6 +528,7 @@ fun AppNavigation(vm: AppViewModel = viewModel()) {
                     OutletDetailScreen(
                         outletId = Uri.decode(entry.arguments?.getString("outletId") ?: ""),
                         outlets = state.outlets,
+                        shopSettings = state.shopSettings,
                         onBack = { nav.popBackStack() }
                     )
                 }
@@ -486,6 +537,8 @@ fun AppNavigation(vm: AppViewModel = viewModel()) {
                 composable(Routes.HELP_FAQ) {
                     HelpFaqScreen(
                         language = state.language,
+                        shopSettings = state.shopSettings,
+                        outlets = state.outlets,
                         onBack = { nav.popBackStack() },
                         onOpenContact = { nav.navigate(Routes.CONTACT) }
                     )

@@ -30,8 +30,15 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import com.dhakamart.sareeapp.ui.components.*
 import com.dhakamart.sareeapp.ui.theme.*
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.common.api.ApiException
 import kotlinx.coroutines.delay
 
 /** Screen 1: Splash */
@@ -114,7 +121,7 @@ fun OnboardingScreen(
     }
     val subtitle = when (step) {
         1 -> "Handpicked Kanchipuram, Katan, Jamdani, Bridal & Party Sarees from Dhaka Mart."
-        2 -> "Flexible checkout with bKash, Nagad, or Cash on Delivery — guest checkout ready."
+        2 -> "Order online with flexible delivery and live order tracking — guest checkout ready."
         else -> "Experience our collections in person at Dhanmondi, Mirpur 1 & Uttara."
     }
     val imagePath = when (step) {
@@ -217,16 +224,39 @@ fun OnboardingScreen(
 @Composable
 fun LoginScreen(
     onLoginSuccess: (name: String, phone: String) -> Unit,
+    onGoogleIdToken: (idToken: String, onDone: (Boolean, String?) -> Unit) -> Unit,
     onContinueWithOtp: (phone: String) -> Unit,
     onGoRegister: () -> Unit,
     onGoForgot: () -> Unit,
     onContinueGuest: () -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     var phone by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPwd by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    val googleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            runCatching {
+                val account = GoogleSignIn.getSignedInAccountFromIntent(result.data)
+                    .getResult(ApiException::class.java)
+                val token = account.idToken
+                if (!token.isNullOrBlank()) {
+                    onGoogleIdToken(token) { ok, err ->
+                        if (!ok) error = err ?: "Google Sign-In failed."
+                    }
+                } else {
+                    error = "Google Sign-In did not return an ID token. Check Firebase SHA-1 fingerprint."
+                }
+            }.onFailure { e ->
+                error = "Google Sign-In failed: ${e.message ?: "cancelled"}"
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -313,6 +343,28 @@ fun LoginScreen(
         Spacer(modifier = Modifier.height(16.dp))
         GoldAccentRule()
         Spacer(modifier = Modifier.height(16.dp))
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        NeuPrimaryButton(
+            text = "Continue with Google",
+            onClick = {
+                val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+                val webClientId = if (resId != 0) context.getString(resId) else ""
+                if (webClientId.isBlank()) {
+                    error = "Configure Firebase (google-services.json) to enable Google Sign-In."
+                } else {
+                    val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                        .requestIdToken(webClientId)
+                        .requestEmail()
+                        .build()
+                    googleLauncher.launch(GoogleSignIn.getClient(context, gso).signInIntent)
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         NeuSecondaryButton(
             text = "Continue as Guest",
